@@ -16,6 +16,7 @@ use App\Models\Taxpayer;
 use App\Models\User;
 use App\Services\BillingService;
 use App\Services\PaymentService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\Sanctum;
@@ -126,6 +127,118 @@ class BillingWorkflowTest extends TestCase
 
         $bill = TaxBill::first();
         $this->assertCount(4, $bill->installments);
+    }
+
+    public function test_quarterly_soa_batch_generates_once_and_skips_active_soas(): void
+    {
+        Carbon::setTestNow('2026-04-15 10:00:00');
+
+        try {
+            Sanctum::actingAs($this->clerk);
+
+            $preview = $this->getJson('/api/billing/soas/quarterly-batch/preview')
+                ->assertOk()
+                ->assertJson([
+                    'taxable_year' => 2026,
+                    'quarter' => 2,
+                    'eligible_count' => 1,
+                    'missing_bill_count' => 1,
+                ]);
+
+            $this->assertSame(1, $preview->json('eligible_count'));
+
+            $firstRun = $this->postJson('/api/billing/soas/quarterly-batch')
+                ->assertOk();
+
+            $this->assertSame(1, $firstRun->json('generated_count'));
+            $this->assertDatabaseHas('statements_of_account', [
+                'tax_declaration_id' => $this->td->id,
+                'batch_tax_year' => 2026,
+                'batch_quarter' => 2,
+            ]);
+
+            $secondRun = $this->postJson('/api/billing/soas/quarterly-batch')
+                ->assertOk();
+
+            $this->assertSame(0, $secondRun->json('generated_count'));
+            $this->assertSame(1, $secondRun->json('skipped_already_generated_count'));
+            $this->assertDatabaseCount('statements_of_account', 1);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_quarterly_soa_batch_excludes_paid_and_not_yet_due_installments(): void
+    {
+        Carbon::setTestNow('2026-04-15 10:00:00');
+
+        try {
+            $this->td->assessment()->update(['effective_year' => 2026]);
+            $this->td->update(['effectivity_date' => '2026-01-01']);
+
+            $bill = app(BillingService::class)->generateBill($this->td, 2026, $this->clerk);
+            foreach ($bill->installments->whereIn('quarter', [1, 2]) as $installment) {
+                $installment->update([
+                    'basic_paid' => $installment->basic_due,
+                    'sef_paid' => $installment->sef_due,
+                    'status' => BillStatus::Paid,
+                    'paid_at' => now(),
+                ]);
+            }
+
+            Sanctum::actingAs($this->clerk);
+            $preview = $this->getJson('/api/billing/soas/quarterly-batch/preview')
+                ->assertOk();
+
+            $this->assertSame(0, $preview->json('eligible_count'));
+            $this->assertSame(1, $preview->json('skipped_no_balance_count'));
+
+            $run = $this->postJson('/api/billing/soas/quarterly-batch')
+                ->assertOk();
+
+            $this->assertSame(0, $run->json('generated_count'));
+            $this->assertDatabaseCount('statements_of_account', 0);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_quarterly_soa_batch_does_not_replace_an_active_advance_soa(): void
+    {
+        Carbon::setTestNow('2026-04-15 10:00:00');
+
+        try {
+            $activeSoa = app(BillingService::class)->generateStatementOfAccount($this->td, $this->clerk, [
+                'as_of_date' => '2026-04-15',
+                'pay_succeeding_quarters' => true,
+                'target_year' => 2027,
+                'target_quarter' => 4,
+            ]);
+
+            Sanctum::actingAs($this->clerk);
+            $preview = $this->getJson('/api/billing/soas/quarterly-batch/preview')
+                ->assertOk();
+            $this->assertSame(1, $preview->json('skipped_active_soa_count'));
+            $this->assertSame(0, $preview->json('eligible_count'));
+
+            $run = $this->postJson('/api/billing/soas/quarterly-batch')
+                ->assertOk();
+            $this->assertSame(0, $run->json('generated_count'));
+
+            $this->assertSame($activeSoa->id, StatementOfAccount::firstOrFail()->id);
+            $this->assertSame($activeSoa->status, StatementOfAccount::firstOrFail()->status);
+            $this->assertNull(StatementOfAccount::firstOrFail()->batch_tax_year);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_cashier_cannot_preview_or_run_quarterly_soa_batch(): void
+    {
+        Sanctum::actingAs($this->cashier);
+
+        $this->getJson('/api/billing/soas/quarterly-batch/preview')->assertForbidden();
+        $this->postJson('/api/billing/soas/quarterly-batch')->assertForbidden();
     }
 
     public function test_soa_with_penalties_requires_treasurer_approval(): void

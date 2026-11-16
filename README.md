@@ -47,6 +47,8 @@ php artisan serve
 
 Missing annual bills for active taxable properties are checked daily at 12:15 a.m. Asia/Manila. This creates bills only; it does not issue SOAs or record payments. The Laravel scheduler must be running: use `php artisan schedule:work` in a separate local terminal, or configure the production task scheduler to run `php artisan schedule:run` every minute.
 
+Revenue Clerks can preview and run quarterly SOA generation from the Revenue SOA screen. The batch includes unpaid current-quarter installments and arrears, skips paid installments, existing active SOAs, and properties already processed for that quarter. Cashier advance SOAs remain request-based, and penalty SOAs still require Treasurer approval.
+
 Set `DEMO_USERS_PASSWORD` in the backend environment before running the demo user seeder.
 
 6. Frontend Setup (Vue)

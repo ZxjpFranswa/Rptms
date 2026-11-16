@@ -28,6 +28,8 @@ class StatementOfAccount extends Model
         'barangay',
         'as_of_date',
         'valid_until',
+        'batch_tax_year',
+        'batch_quarter',
         'total_basic',
         'total_sef',
         'total_principal',
@@ -50,6 +52,8 @@ class StatementOfAccount extends Model
         return [
             'as_of_date' => 'date:Y-m-d',
             'valid_until' => 'date:Y-m-d',
+            'batch_tax_year' => 'integer',
+            'batch_quarter' => 'integer',
             'total_basic' => 'decimal:2',
             'total_sef' => 'decimal:2',
             'total_principal' => 'decimal:2',

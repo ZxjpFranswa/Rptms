@@ -111,6 +111,19 @@ export interface StatementOfAccountData {
   }
 }
 
+export interface QuarterlySoaBatchSummary {
+  as_of_date: string
+  taxable_year: number
+  quarter: number
+  eligible_count: number
+  missing_bill_count: number
+  skipped_active_soa_count: number
+  skipped_already_generated_count: number
+  skipped_no_balance_count: number
+  generated_count?: number
+  pending_approval_count?: number
+}
+
 export interface PaymentAllocationData {
   id: string
   taxable_year: number
@@ -353,6 +366,16 @@ export async function createSoaApi(payload: {
   target_year?: number
 }): Promise<StatementOfAccountData> {
   const { data } = await useApi().post<StatementOfAccountData>('/billing/soas', payload)
+  return data
+}
+
+export async function previewQuarterlySoaBatchApi(): Promise<QuarterlySoaBatchSummary> {
+  const { data } = await useApi().get<QuarterlySoaBatchSummary>('/billing/soas/quarterly-batch/preview')
+  return data
+}
+
+export async function generateQuarterlySoaBatchApi(): Promise<QuarterlySoaBatchSummary> {
+  const { data } = await useApi().post<QuarterlySoaBatchSummary>('/billing/soas/quarterly-batch')
   return data
 }
 

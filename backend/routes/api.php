@@ -119,6 +119,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('properties/{taxDeclaration}/dues', [\App\Http\Controllers\Api\BillingController::class, 'propertyDues']);
         Route::get('bills', [\App\Http\Controllers\Api\BillingController::class, 'listBills']);
         Route::get('soas', [\App\Http\Controllers\Api\BillingController::class, 'listSoas']);
+        Route::get('soas/quarterly-batch/preview', [\App\Http\Controllers\Api\BillingController::class, 'previewQuarterlySoaBatch'])
+            ->middleware('role:Revenue Clerk,Administrator');
+        Route::post('soas/quarterly-batch', [\App\Http\Controllers\Api\BillingController::class, 'generateQuarterlySoaBatch'])
+            ->middleware('role:Revenue Clerk,Administrator');
         Route::get('soas/{soa}', [\App\Http\Controllers\Api\BillingController::class, 'showSoa']);
         Route::get('receipts/{payment}', [\App\Http\Controllers\Api\BillingController::class, 'showReceipt']);
 
