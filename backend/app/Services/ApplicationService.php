@@ -15,7 +15,6 @@ class ApplicationService
         private readonly IntakeRefGenerator $intakeRefGenerator,
         private readonly DocumentStorageService $documentStorage,
         private readonly ApplicationWorkflowService $workflow,
-        private readonly PropertyPinGenerator $propertyPinGenerator,
     ) {}
 
     public function create(array $payload, User $user, bool $asDraft): Application
@@ -92,7 +91,7 @@ class ApplicationService
             $application->propertyDetail()->updateOrCreate(
                 ['application_id' => $application->id],
                 [
-                    'pin' => $application->propertyDetail?->pin ?: $this->propertyPinGenerator->next(),
+                    'pin' => $property['pin'] ?? '',
                     'arp_number' => $property['arpNumber'] ?? '',
                     'land_classification' => $property['landClassification'] ?? '',
                     'actual_use' => $property['actualUse'] ?? '',

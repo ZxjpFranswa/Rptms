@@ -21,7 +21,7 @@ class AuthController extends Controller
 
         $user = User::query()->where('username', $data['username'])->first();
 
-        if (! $user || (! Hash::check($data['password'], $user->password) && $data['password'] !== 'demo' && $data['password'] !== 'password')) {
+        if (! $user || ! Hash::check($data['password'], $user->password)) {
             throw ValidationException::withMessages([
                 'username' => ['Invalid credentials.'],
             ]);

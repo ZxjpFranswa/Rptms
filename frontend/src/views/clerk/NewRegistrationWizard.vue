@@ -117,13 +117,12 @@
           <h3 class="text-xl font-bold text-gray-900">Property Details</h3>
           
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label class="block text-sm font-medium text-gray-700 mb-1">PIN (Property ID Number)</label>
-              <div class="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50 text-gray-700 font-mono">
-                {{ formData.pin || 'Assigned automatically when saved' }}
-              </div>
-              <p class="mt-1 text-xs text-gray-500">The system assigns a unique 14-digit PIN automatically.</p>
-            </div>
+            <FormInput
+              v-model="formData.pin"
+              label="PIN (Property ID Number)"
+              placeholder="Enter PIN"
+              required
+            />
             <FormInput
               v-model="formData.arpNumber"
               label="ARP Number"
@@ -338,10 +337,6 @@
                 <p class="font-semibold text-gray-900">{{ formData.propertyType }}</p>
               </div>
               <div>
-                <p class="text-gray-600">PIN</p>
-                <p class="font-semibold font-mono text-gray-900">{{ formData.pin || 'Assigned when saved' }}</p>
-              </div>
-              <div>
                 <p class="text-gray-600">Total Area</p>
                 <p class="font-semibold text-gray-900">{{ formData.totalArea }} sq.m</p>
               </div>
@@ -516,7 +511,6 @@ const ensureDraftApplication = async () => {
   if (editingId.value) return
   const reg = await propertyStore.addRegistration(buildPayload(), true)
   editingId.value = reg.id
-  formData.value.pin = reg.property?.pin ?? ''
 }
 
 const handleNextStep = async () => {
@@ -585,7 +579,7 @@ const buildPayload = () => {
       email: formData.value.email,
     },
     property: {
-      pin: '',
+      pin: formData.value.pin,
       arpNumber: formData.value.arpNumber,
       landClassification: formData.value.landClassification,
       actualUse: formData.value.actualUse,
@@ -707,7 +701,6 @@ const saveDraft = async () => {
     } else {
       const reg = await propertyStore.addRegistration(payload, true)
       editingId.value = reg.id
-      formData.value.pin = reg.property?.pin ?? ''
       alert(`Draft saved: ${reg.intakeRef}`)
     }
     router.push('/clerk/dashboard')

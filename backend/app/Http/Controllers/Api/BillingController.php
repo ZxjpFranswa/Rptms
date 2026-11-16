@@ -339,18 +339,6 @@ class BillingController extends Controller
         return response()->json($soas);
     }
 
-    public function previewQuarterlySoaBatch(): JsonResponse
-    {
-        return response()->json($this->billingService->previewQuarterlySoaBatch(now()));
-    }
-
-    public function generateQuarterlySoaBatch(Request $request): JsonResponse
-    {
-        return response()->json(
-            $this->billingService->generateQuarterlySoaBatch($request->user(), now()),
-        );
-    }
-
     /**
      * Generate an SOA (Revenue Clerk).
      */

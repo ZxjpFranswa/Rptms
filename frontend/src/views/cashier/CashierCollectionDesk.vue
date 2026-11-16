@@ -400,7 +400,7 @@
       <div v-else class="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-800 flex items-center justify-between">
         <div>
           <p class="font-bold">No Active Statement of Account Found</p>
-          <p class="mt-0.5">Wait for the Revenue Clerk's quarterly SOA, or request a statement for advance payment.</p>
+          <p class="mt-0.5">Payments must be processed against an Issued Statement of Account.</p>
         </div>
         <div class="flex items-center gap-2">
           <button
@@ -410,6 +410,13 @@
             class="px-3.5 py-2 bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-bold rounded-lg shadow-sm flex-shrink-0"
           >
             {{ currentQuarterNum === 4 ? `Request Advance SOA (${nextYearNum})` : 'Request Succeeding Quarters' }}
+          </button>
+          <button
+            @click="generateQuickSoa"
+            :disabled="creatingSoa"
+            class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg shadow-sm disabled:opacity-50 flex-shrink-0"
+          >
+            {{ creatingSoa ? 'Generating...' : 'Generate SOA Now' }}
           </button>
         </div>
       </div>
@@ -770,6 +777,7 @@ import {
   searchPropertiesForBilling,
   previewPaymentApi,
   recordPaymentApi,
+  createSoaApi,
   fetchPropertyDues,
   createSoaRequestApi,
   type PropertySearchResult,
@@ -853,6 +861,7 @@ onMounted(() => {
 
 const selectedProperty = ref<PropertySearchResult | null>(null)
 const activeSoa = ref<StatementOfAccountData | null>(null)
+const creatingSoa = ref(false)
 
 // Current calendar dates for quarter/advance calculation
 const currentQuarterNum = Math.ceil((new Date().getMonth() + 1) / 3)
@@ -1008,6 +1017,31 @@ const checkSoaRequestStatus = async () => {
     console.error('Failed to refresh dues:', err)
   } finally {
     checkingRequestStatus.value = false
+  }
+}
+
+const generateQuickSoa = async () => {
+  if (!selectedProperty.value) return
+  creatingSoa.value = true
+  try {
+    const created = await createSoaApi({
+      tax_declaration_id: selectedProperty.value.tax_declaration_id,
+      as_of_date: paymentDate.value,
+    })
+    if (created.status === 'Issued') {
+      activeSoa.value = created
+      amountTendered.value = created.total_amount_due
+      await triggerPreview()
+    } else {
+      activeSoa.value = null
+      amountTendered.value = null
+      previewData.value = null
+      alert('This Statement of Account requires Treasurer review before payments can be collected.')
+    }
+  } catch (err: any) {
+    alert(err?.response?.data?.message || 'Failed to generate SOA')
+  } finally {
+    creatingSoa.value = false
   }
 }
 

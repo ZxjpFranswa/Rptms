@@ -4,95 +4,17 @@
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
         <h2 class="text-2xl sm:text-3xl font-bold text-gray-900">Statements of Account (SOA)</h2>
-        <p class="text-gray-600 mt-1">Generate quarterly statements, review requests, and manage official billing statements</p>
+        <p class="text-gray-600 mt-1">Generate, track, and manage official real property tax billing statements</p>
       </div>
       <button
-        type="button"
-        @click="openQuarterlyBatchModal"
-        :disabled="loadingQuarterlyBatchPreview"
-        class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-600 hover:bg-primary-700 text-white font-semibold rounded-lg shadow-sm transition disabled:opacity-50"
+        @click="openCreateModal"
+        class="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-600 hover:bg-primary-700 text-white font-semibold rounded-lg shadow-sm transition"
       >
         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
         </svg>
-        {{ loadingQuarterlyBatchPreview ? 'Preparing preview...' : 'Generate Quarterly SOAs' }}
+        Generate SOA
       </button>
-    </div>
-
-    <!-- Quarterly SOA Batch Preview -->
-    <div
-      v-if="showQuarterlyBatchModal && quarterlyBatchPreview"
-      class="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-50 flex items-center justify-center p-4"
-    >
-      <div class="bg-white rounded-2xl shadow-xl w-full max-w-xl overflow-hidden">
-        <div class="bg-primary-700 text-white px-6 py-4 flex items-center justify-between">
-          <div>
-            <h3 class="text-lg font-bold">Generate Quarterly SOAs</h3>
-            <p class="text-xs text-primary-100 mt-0.5">
-              Tax year {{ quarterlyBatchPreview.taxable_year }} · Quarter {{ quarterlyBatchPreview.quarter }}
-            </p>
-          </div>
-          <button type="button" @click="showQuarterlyBatchModal = false" class="text-primary-200 hover:text-white">
-            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        <div class="p-6 space-y-4">
-          <p class="text-sm text-gray-700">
-            This creates one SOA for each active taxable property with unpaid current-quarter installments or arrears.
-            Paid installments are excluded.
-          </p>
-
-          <div class="grid grid-cols-2 gap-3 text-sm">
-            <div class="rounded-lg bg-primary-50 p-3">
-              <span class="block text-xs text-primary-700">Eligible properties</span>
-              <strong class="text-xl text-primary-900">{{ quarterlyBatchPreview.eligible_count }}</strong>
-            </div>
-            <div class="rounded-lg bg-amber-50 p-3">
-              <span class="block text-xs text-amber-700">Have active SOAs</span>
-              <strong class="text-xl text-amber-900">{{ quarterlyBatchPreview.skipped_active_soa_count }}</strong>
-            </div>
-            <div class="rounded-lg bg-gray-50 p-3">
-              <span class="block text-xs text-gray-600">Already generated this quarter</span>
-              <strong class="text-xl text-gray-900">{{ quarterlyBatchPreview.skipped_already_generated_count }}</strong>
-            </div>
-            <div class="rounded-lg bg-gray-50 p-3">
-              <span class="block text-xs text-gray-600">No balance due</span>
-              <strong class="text-xl text-gray-900">{{ quarterlyBatchPreview.skipped_no_balance_count }}</strong>
-            </div>
-          </div>
-
-          <p v-if="quarterlyBatchPreview.missing_bill_count > 0" class="rounded-lg bg-blue-50 border border-blue-200 p-3 text-xs text-blue-800">
-            Annual bills are missing for {{ quarterlyBatchPreview.missing_bill_count }} eligible properties. The run will create those bills before generating their SOAs.
-          </p>
-          <p v-if="quarterlyBatchPreview.eligible_count === 0" class="text-sm font-semibold text-gray-700">
-            No properties are eligible for a new quarterly SOA.
-          </p>
-          <p class="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
-            SOAs with penalties will wait for Treasurer approval. Properties with an active SOA are skipped, not replaced.
-          </p>
-
-          <div class="flex justify-end gap-3 border-t border-gray-200 pt-4">
-            <button
-              type="button"
-              @click="showQuarterlyBatchModal = false"
-              class="px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-lg font-medium"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              @click="generateQuarterlyBatch"
-              :disabled="submittingQuarterlyBatch || quarterlyBatchPreview.eligible_count === 0"
-              class="px-5 py-2 text-sm text-white bg-primary-600 hover:bg-primary-700 disabled:opacity-50 font-semibold rounded-lg shadow-sm"
-            >
-              {{ submittingQuarterlyBatch ? 'Generating...' : 'Confirm & Generate' }}
-            </button>
-          </div>
-        </div>
-      </div>
     </div>
 
     <!-- Notification Banner when SOA is Generated -->
@@ -585,6 +507,273 @@
       </div>
     </div>
 
+    <!-- Generate SOA Modal -->
+    <div
+      v-if="showCreateModal"
+      class="fixed inset-0 z-50 overflow-y-auto bg-black bg-opacity-50 flex items-center justify-center p-4"
+    >
+      <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden animate-fadeIn">
+        <div class="bg-primary-700 text-white px-6 py-4 flex items-center justify-between">
+          <h3 class="text-lg font-bold">Generate Statement of Account</h3>
+          <button @click="showCreateModal = false" class="text-primary-200 hover:text-white">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <form @submit.prevent="handleCreateSoa" class="p-6 space-y-4">
+          <!-- Select Taxpayer / Property: Search and Dropdown Side-by-Side -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="block text-xs font-bold text-gray-700 uppercase">
+                Select Taxpayer / Property *
+              </label>
+              <span v-if="allTaxpayersList.length" class="text-[11px] text-primary-700 bg-primary-50 px-2.5 py-0.5 rounded-full font-semibold">
+                {{ allTaxpayersList.length }} Registered Taxpayers
+              </span>
+            </div>
+
+            <!-- Side-by-Side: Search Input (Left) + Dropdown (Right) -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <!-- Search Bar -->
+              <div class="relative">
+                <label class="block text-[11px] font-semibold text-gray-600 mb-1">
+                  Search by Name, TD #, or PIN
+                </label>
+                <div class="relative">
+                  <input
+                    v-model="createSearchQuery"
+                    @input="searchProperties"
+                    type="text"
+                    placeholder="Type name, TD #, or PIN..."
+                    class="w-full pl-9 pr-7 py-2.5 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none bg-white font-medium shadow-xs"
+                  />
+                  <svg class="w-4 h-4 text-gray-400 absolute left-3 top-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                  <button
+                    v-if="createSearchQuery"
+                    @click="clearSelectedPropertyForSoa"
+                    type="button"
+                    class="absolute right-2.5 top-2.5 text-gray-400 hover:text-gray-600 text-xs font-bold"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <!-- Search Results Dropdown List -->
+                <div
+                  v-if="propertySearchResults.length > 0"
+                  class="absolute z-30 left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-lg divide-y divide-gray-100"
+                >
+                  <div
+                    v-for="prop in propertySearchResults"
+                    :key="prop.tax_declaration_id"
+                    @click="selectPropertyForSoa(prop)"
+                    class="p-2.5 hover:bg-primary-50 cursor-pointer transition text-xs"
+                  >
+                    <div class="font-bold text-gray-900">{{ prop.owner_name }}</div>
+                    <div class="text-[11px] text-gray-500 flex items-center justify-between mt-0.5">
+                      <span>TD: <strong class="font-mono text-primary-800">{{ prop.td_number }}</strong> ({{ prop.barangay }})</span>
+                      <span class="text-amber-700 font-semibold" v-if="prop.outstanding_principal > 0">₱{{ formatCurrency(prop.outstanding_principal) }} Bal</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Dropdown Selector Beside Search -->
+              <div>
+                <label class="block text-[11px] font-semibold text-gray-600 mb-1">
+                  Or Choose from Dropdown
+                </label>
+                <select
+                  v-model="selectedPropertyId"
+                  @change="onSelectDropdownProperty"
+                  class="w-full px-3 py-2.5 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none bg-white font-medium text-gray-900 shadow-xs"
+                >
+                  <option value="">-- Choose Taxpayer (Dropdown) --</option>
+                  <option
+                    v-for="prop in allTaxpayersList"
+                    :key="prop.tax_declaration_id"
+                    :value="prop.tax_declaration_id"
+                  >
+                    {{ prop.owner_name }} — TD: {{ prop.td_number }} ({{ prop.barangay }})
+                  </option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Selected Property Preview -->
+          <div v-if="selectedProperty" class="bg-primary-50/60 border border-primary-200 rounded-xl p-4 space-y-2.5 text-xs">
+            <div class="flex justify-between items-center border-b border-primary-100 pb-2">
+              <div class="flex items-center gap-2">
+                <div class="w-6 h-6 rounded-full bg-primary-700 text-white flex items-center justify-center font-bold text-[10px]">
+                  ✓
+                </div>
+                <span class="font-bold text-gray-900 text-sm">{{ selectedProperty.owner_name }}</span>
+              </div>
+              <span class="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[11px] font-semibold">Active TD</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-gray-700">
+              <div><span class="text-gray-500">TD Number:</span> <strong class="font-mono text-primary-800 ml-1">{{ selectedProperty.td_number }}</strong></div>
+              <div><span class="text-gray-500">Barangay:</span> <span class="font-medium text-gray-900 ml-1">{{ selectedProperty.barangay }}</span></div>
+              <div><span class="text-gray-500">Assessed Value:</span> <strong class="ml-1">₱{{ formatCurrency(selectedProperty.total_assessed_value) }}</strong></div>
+              <div><span class="text-gray-500">Outstanding Principal:</span> <strong class="text-amber-700 ml-1">₱{{ formatCurrency(selectedProperty.outstanding_principal) }}</strong></div>
+              <div v-if="selectedProperty.pin" class="col-span-2"><span class="text-gray-500">PIN:</span> <span class="font-mono text-gray-700 ml-1">{{ selectedProperty.pin }}</span></div>
+            </div>
+            <!-- If an SOA already exists -->
+            <div v-if="selectedProperty.active_soa" class="mt-2 p-2 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800">
+              Notice: An active SOA (<strong>{{ selectedProperty.active_soa.soa_no }}</strong>) already exists for this TD. Generating a new one will supersede it.
+            </div>
+          </div>
+
+          <!-- Dates & Options -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-gray-700 mb-1">As-Of Date (Computation Base)</label>
+              <input
+                v-model="createForm.as_of_date"
+                @input="createForm.valid_until = getEndOfCurrentQuarter(createForm.as_of_date)"
+                type="date"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-gray-700 mb-1">Validity Date (End of Current Quarter) *</label>
+              <input
+                v-model="createForm.valid_until"
+                type="date"
+                readonly
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-gray-50 text-gray-700 font-medium cursor-not-allowed focus:outline-none"
+              />
+              <span class="block text-[11px] text-gray-500 mt-1">Fixed to the end of the current quarter.</span>
+            </div>
+          </div>
+
+          <!-- Quarterly Payment Coverage & Succeeding Quarters Option -->
+          <div class="border border-gray-200 bg-gray-50/70 p-3.5 rounded-xl space-y-2.5 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-gray-800">Quarterly Payment Coverage</span>
+              <span class="text-[11px] text-primary-700 bg-primary-50 px-2 py-0.5 rounded font-semibold">
+                Current Quarter: Q{{ currentQuarterNum }} ({{ currentYearNum }})
+              </span>
+            </div>
+            <p class="text-[11px] text-gray-600">
+              Taxpayers can pay only their current quarter dues or elect to settle succeeding quarters in advance.
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <label
+                :class="[
+                  'p-2.5 border rounded-lg cursor-pointer transition flex items-start gap-2',
+                  createForm.coverage_mode === 'current'
+                    ? 'border-primary-500 bg-primary-50/40 text-primary-950 font-semibold shadow-xs'
+                    : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
+                ]"
+              >
+                <input
+                  type="radio"
+                  v-model="createForm.coverage_mode"
+                  value="current"
+                  class="mt-0.5 text-primary-600 focus:ring-primary-500"
+                />
+                <div>
+                  <span class="block font-bold">{{ currentQuarterNum === 4 ? `Current Year Only (${currentYearNum})` : 'Current Quarter Only' }}</span>
+                  <span class="block text-[11px] text-gray-500 font-normal">Settle dues through Q{{ currentQuarterNum }} of {{ currentYearNum }} (plus prior overdue years)</span>
+                </div>
+              </label>
+
+              <label
+                :class="[
+                  'p-2.5 border rounded-lg cursor-pointer transition flex items-start gap-2',
+                  createForm.coverage_mode === 'succeeding'
+                    ? 'border-primary-500 bg-primary-50/40 text-primary-950 font-semibold shadow-xs'
+                    : 'border-gray-200 bg-white hover:bg-gray-50 text-gray-700'
+                ]"
+              >
+                <input
+                  type="radio"
+                  v-model="createForm.coverage_mode"
+                  value="succeeding"
+                  class="mt-0.5 text-primary-600 focus:ring-primary-500"
+                />
+                <div>
+                  <span class="block font-bold">{{ currentQuarterNum === 4 ? `Advance Payment (Year ${nextYearNum})` : 'Pay Succeeding Quarters' }}</span>
+                  <span class="block text-[11px] text-gray-500 font-normal">
+                    {{ currentQuarterNum === 4 ? `Assess advance billing for Tax Year ${nextYearNum}` : 'Allow advance payment for succeeding quarters' }}
+                  </span>
+                </div>
+              </label>
+            </div>
+
+            <!-- Target Quarter Selector when Succeeding Quarters is chosen -->
+            <div v-if="createForm.coverage_mode === 'succeeding'" class="p-2.5 bg-white border border-primary-200 rounded-lg flex items-center justify-between gap-3">
+              <span class="text-xs font-semibold text-gray-700">
+                {{ currentQuarterNum === 4 ? `Advance Coverage for Year ${nextYearNum}:` : 'Advance Coverage Up To:' }}
+              </span>
+              <select
+                v-model.number="createForm.target_quarter"
+                class="px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-lg bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary-500 focus:outline-none"
+              >
+                <template v-if="currentQuarterNum === 4">
+                  <option :value="4">Quarter 4 (Full Year {{ nextYearNum }} - 20% Advance Discount Eligible)</option>
+                  <option :value="1">Quarter 1 ({{ nextYearNum }} Q1)</option>
+                  <option :value="2">Quarter 2 ({{ nextYearNum }} Q1 & Q2)</option>
+                  <option :value="3">Quarter 3 ({{ nextYearNum }} Q1 to Q3)</option>
+                </template>
+                <template v-else>
+                  <option v-for="q in [1, 2, 3, 4]" :key="q" :value="q">
+                    {{ q === 4 ? 'Quarter 4 (Full Year Assessment)' : `Quarter ${q}` }}
+                  </option>
+                </template>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-gray-700 mb-1">Remarks / Notes</label>
+            <textarea
+              v-model="createForm.remarks"
+              rows="2"
+              placeholder="e.g. Generated upon taxpayer request for transfer or clearance..."
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:outline-none"
+            ></textarea>
+          </div>
+
+          <div class="bg-blue-50 border border-blue-200 rounded-xl p-3 flex gap-3 items-start text-xs text-blue-800">
+            <svg class="w-5 h-5 flex-shrink-0 text-blue-600 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <div>
+              <p class="font-semibold">Statutory Workflow Rule</p>
+              <p class="mt-0.5 text-blue-700">
+                If late penalties apply to this account, the Statement of Account will be automatically routed to the <strong>Municipal Treasurer</strong> for official review and approval before payments can be settled against it.
+              </p>
+            </div>
+          </div>
+
+          <!-- Buttons -->
+          <div class="flex justify-end gap-3 pt-3 border-t border-gray-200">
+            <button
+              type="button"
+              @click="showCreateModal = false"
+              class="px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-lg font-medium transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              :disabled="submitting || !selectedProperty"
+              class="px-5 py-2 text-sm text-white bg-primary-600 hover:bg-primary-700 disabled:opacity-50 font-semibold rounded-lg shadow-sm transition"
+            >
+              {{ submitting ? 'Generating...' : 'Generate & Issue SOA' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- Revise Denied SOA Modal -->
     <div
       v-if="showReviseModal && revisingSoa"
@@ -655,14 +844,14 @@
 import { ref, computed, onMounted } from 'vue'
 import {
   fetchSoas,
-  previewQuarterlySoaBatchApi,
-  generateQuarterlySoaBatchApi,
+  searchPropertiesForBilling,
+  createSoaApi,
   reviseSoaApi,
   fetchSoaRequests,
   fulfillSoaRequestApi,
   rejectSoaRequestApi,
   type StatementOfAccountData,
-  type QuarterlySoaBatchSummary,
+  type PropertySearchResult,
   type SoaRequestData,
 } from '@/services/billingApi'
 import SoaDocumentModal from '@/components/billing/SoaDocumentModal.vue'
@@ -694,11 +883,86 @@ const statusTabs = [
   { label: 'Settled', value: 'Settled' },
 ]
 
+// Create SOA modal state
+const showCreateModal = ref(false)
 const soaSuccessNotice = ref('')
-const showQuarterlyBatchModal = ref(false)
-const loadingQuarterlyBatchPreview = ref(false)
-const submittingQuarterlyBatch = ref(false)
-const quarterlyBatchPreview = ref<QuarterlySoaBatchSummary | null>(null)
+
+const getEndOfCurrentQuarter = (dateStr?: string) => {
+  const d = dateStr ? new Date(dateStr) : new Date()
+  const year = d.getFullYear()
+  const month = d.getMonth() // 0-11
+  if (month < 3) return `${year}-03-31`
+  if (month < 6) return `${year}-06-30`
+  if (month < 9) return `${year}-09-30`
+  return `${year}-12-31`
+}
+
+const allTaxpayersList = ref<PropertySearchResult[]>([])
+const loadingTaxpayers = ref(false)
+const selectedPropertyId = ref('')
+const taxpayerFilterQuery = ref('')
+const createSearchQuery = ref('')
+const searchingProperties = ref(false)
+const propertySearchResults = ref<PropertySearchResult[]>([])
+const selectedProperty = ref<PropertySearchResult | null>(null)
+const todayStr = new Date().toISOString().split('T')[0]
+
+const currentQuarterNum = computed(() => {
+  const d = createForm.value.as_of_date ? new Date(createForm.value.as_of_date) : new Date()
+  return Math.min(4, Math.max(1, Math.ceil((d.getMonth() + 1) / 3)))
+})
+
+const currentYearNum = computed(() => {
+  const d = createForm.value.as_of_date ? new Date(createForm.value.as_of_date) : new Date()
+  return d.getFullYear()
+})
+
+const nextYearNum = computed(() => currentYearNum.value + 1)
+
+const createForm = ref({
+  as_of_date: todayStr,
+  valid_until: getEndOfCurrentQuarter(todayStr),
+  remarks: '',
+  coverage_mode: 'current' as 'current' | 'succeeding',
+  target_quarter: 4,
+})
+
+const loadTaxpayersList = async () => {
+  if (allTaxpayersList.value.length > 0) return
+  loadingTaxpayers.value = true
+  try {
+    allTaxpayersList.value = await searchPropertiesForBilling('')
+  } catch (err) {
+    console.error('Failed to load taxpayers:', err)
+  } finally {
+    loadingTaxpayers.value = false
+  }
+}
+
+const filteredDropdownTaxpayers = computed(() => {
+  let list = allTaxpayersList.value
+  if (!taxpayerFilterQuery.value.trim()) {
+    return list
+  }
+  const q = taxpayerFilterQuery.value.toLowerCase().trim()
+  return list.filter(p =>
+    p.owner_name?.toLowerCase().includes(q) ||
+    p.td_number?.toLowerCase().includes(q) ||
+    p.barangay?.toLowerCase().includes(q) ||
+    (p.pin && p.pin.toLowerCase().includes(q))
+  )
+})
+
+const onSelectDropdownProperty = () => {
+  if (!selectedPropertyId.value) {
+    selectedProperty.value = null
+    return
+  }
+  const found = allTaxpayersList.value.find(p => p.tax_declaration_id === selectedPropertyId.value)
+  if (found) {
+    selectedProperty.value = found
+  }
+}
 
 // Revise SOA modal state
 const showReviseModal = ref(false)
@@ -753,30 +1017,81 @@ const changePage = (page: number) => {
   loadSoas()
 }
 
-const openQuarterlyBatchModal = async () => {
-  loadingQuarterlyBatchPreview.value = true
-  try {
-    quarterlyBatchPreview.value = await previewQuarterlySoaBatchApi()
-    showQuarterlyBatchModal.value = true
-  } catch (err: any) {
-    alert(err?.response?.data?.message || 'Failed to prepare quarterly SOA preview')
-  } finally {
-    loadingQuarterlyBatchPreview.value = false
+const openCreateModal = () => {
+  selectedProperty.value = null
+  selectedPropertyId.value = ''
+  taxpayerFilterQuery.value = ''
+  createSearchQuery.value = ''
+  propertySearchResults.value = []
+  const today = new Date().toISOString().split('T')[0]
+  createForm.value = {
+    as_of_date: today,
+    valid_until: getEndOfCurrentQuarter(today),
+    remarks: '',
+    coverage_mode: 'current',
+    target_quarter: 4,
   }
+  showCreateModal.value = true
+  loadTaxpayersList()
 }
 
-const generateQuarterlyBatch = async () => {
-  if (!quarterlyBatchPreview.value || quarterlyBatchPreview.value.eligible_count === 0) return
-  submittingQuarterlyBatch.value = true
+let propSearchTimer: any = null
+const searchProperties = () => {
+  clearTimeout(propSearchTimer)
+  if (!createSearchQuery.value.trim() || createSearchQuery.value.length < 2) {
+    propertySearchResults.value = []
+    return
+  }
+  propSearchTimer = setTimeout(async () => {
+    searchingProperties.value = true
+    try {
+      propertySearchResults.value = await searchPropertiesForBilling(createSearchQuery.value)
+    } catch (err) {
+      console.error(err)
+    } finally {
+      searchingProperties.value = false
+    }
+  }, 300)
+}
+
+const selectPropertyForSoa = (prop: PropertySearchResult) => {
+  selectedProperty.value = prop
+  selectedPropertyId.value = prop.tax_declaration_id
+  propertySearchResults.value = []
+  createSearchQuery.value = `${prop.td_number} - ${prop.owner_name}`
+}
+
+const clearSelectedPropertyForSoa = () => {
+  selectedProperty.value = null
+  selectedPropertyId.value = ''
+  createSearchQuery.value = ''
+  propertySearchResults.value = []
+}
+
+const handleCreateSoa = async () => {
+  if (!selectedProperty.value) return
+  submitting.value = true
   try {
-    const result = await generateQuarterlySoaBatchApi()
-    showQuarterlyBatchModal.value = false
+    const propOwner = selectedProperty.value.owner_name
+    const propTd = selectedProperty.value.td_number
+    const created = await createSoaApi({
+      tax_declaration_id: selectedProperty.value.tax_declaration_id,
+      as_of_date: createForm.value.as_of_date,
+      valid_until: createForm.value.valid_until,
+      remarks: createForm.value.remarks,
+      pay_succeeding_quarters: createForm.value.coverage_mode === 'succeeding',
+      target_quarter: createForm.value.coverage_mode === 'succeeding' ? createForm.value.target_quarter : undefined,
+      target_year: createForm.value.coverage_mode === 'succeeding' ? (currentQuarterNum.value === 4 ? nextYearNum.value : currentYearNum.value) : undefined,
+    })
+    showCreateModal.value = false
     await loadSoas()
-    soaSuccessNotice.value = `Quarterly SOA run for Tax Year ${result.taxable_year} Q${result.quarter} completed. Generated ${result.generated_count ?? 0} SOA(s); ${result.pending_approval_count ?? 0} require Treasurer approval. Skipped ${result.skipped_active_soa_count} active and ${result.skipped_already_generated_count} previously generated SOA(s).`
+
+    // No need to print after creating SOA; show notification that SOA was generated and reminder sent to taxpayer
+    soaSuccessNotice.value = `Statement of Account ${created.soa_no} for ${propOwner} (TD: ${propTd}) was successfully generated. An official payment reminder and notification were sent to the taxpayer.`
   } catch (err: any) {
-    alert(err?.response?.data?.message || 'Failed to generate quarterly SOAs')
+    alert(err?.response?.data?.message || 'Failed to generate Statement of Account')
   } finally {
-    submittingQuarterlyBatch.value = false
+    submitting.value = false
   }
 }
 
@@ -935,6 +1250,7 @@ const submitDeclineRequest = async () => {
 
 onMounted(() => {
   loadSoas()
+  loadTaxpayersList()
   loadSoaRequests()
 })
 </script>
