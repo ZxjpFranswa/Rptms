@@ -30,7 +30,7 @@ class AssessmentController extends Controller
     {
         $isAssessor = $request->user()->role === UserRole::MunicipalAssessor;
 
-        $base = Application::query()->with(['assessment.taxDeclaration', 'propertyDetail']);
+        $base = Application::query()->with(['assessment.taxDeclaration', 'propertyDetail', 'technicalData']);
 
         if ($isAssessor) {
             $base->whereHas('assessment', fn ($q) => $q->whereNotIn('status', ['Draft', 'Returned']));
@@ -91,6 +91,9 @@ class AssessmentController extends Controller
                 'arp_number' => $app->propertyDetail?->arp_number,
                 'land_classification' => $app->propertyDetail?->land_classification,
                 'total_area' => (float) ($app->propertyDetail?->total_area ?? 0),
+                'building_type' => $app->technicalData?->building_type,
+                'building_area' => (float) ($app->technicalData?->building_area ?? 0),
+                'building_storeys' => (int) ($app->technicalData?->floors ?? 0),
                 'tax_exempt' => (bool) $app->tax_exempt,
                 'exemption_notes' => $app->exemption_notes,
                 'application_status' => $app->status->value,
@@ -167,7 +170,14 @@ class AssessmentController extends Controller
             $query->where('classification', $classification);
         }
 
-        return response()->json($query->get());
+        return response()->json($query->get([
+            'id',
+            'barangay',
+            'classification',
+            'sub_classification',
+            'unit_value',
+            'revision_year',
+        ]));
     }
 
     /**
@@ -179,6 +189,19 @@ class AssessmentController extends Controller
     }
 
     /**
+     * Fetch the local building structural-type value and depreciation schedule.
+     */
+    public function buildingSchedule(): JsonResponse
+    {
+        return response()->json(AppraisalCalculationService::getBuildingSchedule());
+    }
+
+    public function modifierSchedule(): JsonResponse
+    {
+        return response()->json(AppraisalCalculationService::getModifierSchedule());
+    }
+
+    /**
      * Automatic lookup of plant/tree unit price value by species and age.
      */
     public function lookupPlantValue(Request $request): JsonResponse
@@ -186,9 +209,14 @@ class AssessmentController extends Controller
         $data = $request->validate([
             'species' => ['required', 'string'],
             'age' => ['nullable', 'numeric', 'min:0'],
+            'bearing_status' => ['nullable', 'in:Bearing,Non-bearing,N/A'],
         ]);
 
-        $pricing = $this->calculator->getPlantUnitValue($data['species'], (float) ($data['age'] ?? 0));
+        $pricing = $this->calculator->getPlantUnitValue(
+            $data['species'],
+            (float) ($data['age'] ?? 0),
+            $data['bearing_status'] ?? null,
+        );
 
         return response()->json($pricing);
     }
@@ -267,6 +295,62 @@ class AssessmentController extends Controller
         $assessment = $this->workflow->saveDraft($application, $data, $request->user());
 
         return response()->json($assessment, 200);
+    }
+
+    /**
+     * Apply land-value modifiers during assessor review without changing workflow status.
+     */
+    public function updateLandPriceAdjustments(Request $request, Application $application): JsonResponse
+    {
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.id' => ['required', 'uuid'],
+            'items.*.price_modifiers' => ['required', 'array'],
+        ]);
+        $assessment = $application->assessment;
+
+        if (!$assessment) {
+            return response()->json(['message' => 'No assessment record found.'], 404);
+        }
+
+        $updated = $this->workflow->updateLandPriceAdjustments(
+            $assessment,
+            $data['items'],
+            $request->user(),
+        );
+
+        return response()->json($updated);
+    }
+
+    /**
+     * Save assessor-entered building unit values and depreciation during review.
+     */
+    public function updateBuildingPricing(Request $request, Application $application): JsonResponse
+    {
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.id' => ['required', 'uuid'],
+            'items.*.area_sqm' => ['nullable', 'numeric', 'min:0'],
+            'items.*.unit_value' => ['required', 'numeric', 'min:0'],
+            'items.*.depreciation_pct' => ['required', 'numeric', 'min:0', 'max:80'],
+            'items.*.floor_valuations' => ['sometimes', 'array'],
+            'items.*.floor_valuations.*.floor' => ['required', 'integer', 'min:1'],
+            'items.*.floor_valuations.*.area_sqm' => ['required', 'numeric', 'gt:0'],
+            'items.*.floor_valuations.*.unit_value' => ['required', 'numeric', 'gt:0'],
+        ]);
+        $assessment = $application->assessment;
+
+        if (!$assessment) {
+            return response()->json(['message' => 'No assessment record found.'], 404);
+        }
+
+        $updated = $this->workflow->updateBuildingPricing(
+            $assessment,
+            $data['items'],
+            $request->user(),
+        );
+
+        return response()->json($updated);
     }
 
     /**

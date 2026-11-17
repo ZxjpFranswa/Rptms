@@ -10,7 +10,14 @@ export type AssessmentStatus =
   | 'Rejected'
   | 'Authorized'
 
+export interface BuildingFloorValuation {
+  floor: number
+  area_sqm: number
+  unit_value: number
+}
+
 export interface AssessmentItemInput {
+  id?: string
   item_type: ItemType
   classification: string
   actual_use: string
@@ -20,17 +27,38 @@ export interface AssessmentItemInput {
   assessment_level_pct?: number
   details?: {
     depreciation_pct?: number
+    manual_depreciation?: boolean
+    structural_type?: string
+    number_of_storeys?: number
+    year_built?: number
+    age_years?: number
+    manual_unit_value?: boolean
+    floor_valuations?: BuildingFloorValuation[]
     acquisition_cost?: number
     plant_kind?: string
-    age_years?: number
-    quantity_trees?: number
-    stage?: string
     age_bracket?: string
-    is_bearing?: boolean
+    bearing_status?: 'Bearing' | 'Non-bearing' | 'N/A'
+    quantity_trees?: number
     unit?: string
     standard_unit_value?: number
     [key: string]: unknown
   }
+}
+
+export interface BuildingScheduleEntry {
+  structural_type: string
+  unit_value: number
+  annual_depreciation_pct: number
+  maximum_depreciation_pct: number
+}
+
+export interface ModifierScheduleEntry {
+  key: string
+  label: string
+  group: string
+  min: number
+  max: number
+  percent: number
 }
 
 export interface AssessmentItem extends AssessmentItemInput {
@@ -154,9 +182,8 @@ export interface LandPhoto {
 export interface PlantBracket {
   min_age: number
   max_age: number
-  stage: string
   unit_value: number
-  is_bearing: boolean
+  bearing_status: 'Bearing' | 'Non-bearing' | 'N/A'
 }
 
 export interface PlantScheduleEntry {
@@ -170,9 +197,8 @@ export interface PlantPricingResult {
   species: string
   age_years: number
   unit_value: number
-  stage: string
   age_bracket: string
-  is_bearing: boolean
+  bearing_status: 'Bearing' | 'Non-bearing' | 'N/A'
   unit: string
 }
 
@@ -237,6 +263,9 @@ export interface AssessmentRow {
   arp_number: string | null
   land_classification: string | null
   total_area: number
+  building_type: string | null
+  building_area: number
+  building_storeys: number
   tax_exempt: boolean
   exemption_notes: string | null
   application_status: string
@@ -315,7 +344,7 @@ export async function fetchAssessmentApi(applicationId: string): Promise<Assessm
 }
 
 export async function fetchSmvApi(barangay: string, classification: string) {
-  const { data } = await useApi().get<{ actual_use: string; unit_value: string }[]>(
+  const { data } = await useApi().get<{ sub_classification: string | null; unit_value: string }[]>(
     `${endpoints.assessments}/smv`,
     { params: { barangay, classification } },
   )
@@ -327,16 +356,53 @@ export async function fetchPlantsScheduleApi(): Promise<PlantScheduleEntry[]> {
   return data
 }
 
-export async function lookupPlantPriceApi(species: string, age: number): Promise<PlantPricingResult> {
+export async function fetchBuildingScheduleApi(): Promise<BuildingScheduleEntry[]> {
+  const { data } = await useApi().get<BuildingScheduleEntry[]>(`${endpoints.assessments}/building-schedule`)
+  return data
+}
+
+export async function fetchModifierScheduleApi(): Promise<ModifierScheduleEntry[]> {
+  const { data } = await useApi().get<ModifierScheduleEntry[]>(`${endpoints.assessments}/modifier-schedule`)
+  return data
+}
+
+export async function lookupPlantPriceApi(
+  species: string,
+  age: number,
+  bearingStatus?: string,
+): Promise<PlantPricingResult> {
   const { data } = await useApi().post<PlantPricingResult>(`${endpoints.assessments}/plants/lookup`, {
     species,
     age,
+    bearing_status: bearingStatus,
   })
   return data
 }
 
 export async function saveAssessmentApi(applicationId: string, payload: SaveAssessmentPayload) {
   const { data } = await useApi().post<Assessment>(base(applicationId), payload)
+  return data
+}
+
+export async function saveLandPriceModifiersApi(
+  applicationId: string,
+  items: Array<{ id: string; price_modifiers: Record<string, number> }>,
+) {
+  const { data } = await useApi().post<Assessment>(`${base(applicationId)}/price-adjustments`, { items })
+  return data
+}
+
+export async function saveBuildingPricingApi(
+  applicationId: string,
+  items: Array<{
+    id: string
+    area_sqm: number
+    unit_value: number
+    depreciation_pct: number
+    floor_valuations: BuildingFloorValuation[]
+  }>,
+) {
+  const { data } = await useApi().post<Assessment>(`${base(applicationId)}/building-pricing`, { items })
   return data
 }
 

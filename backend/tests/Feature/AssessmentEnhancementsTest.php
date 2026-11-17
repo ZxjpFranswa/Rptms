@@ -78,17 +78,29 @@ class AssessmentEnhancementsTest extends TestCase
         // Coconut young (2 yrs)
         $coconutYoung = $calculator->getPlantUnitValue('Coconut', 2);
         $this->assertEquals(150.00, $coconutYoung['unit_value']);
-        $this->assertFalse($coconutYoung['is_bearing']);
+        $this->assertSame('Non-bearing', $coconutYoung['bearing_status']);
+        $this->assertSame('0-3 years', $coconutYoung['age_bracket']);
 
         // Coconut peak bearing (15 yrs)
         $coconutBearing = $calculator->getPlantUnitValue('Coconut', 15);
         $this->assertEquals(850.00, $coconutBearing['unit_value']);
-        $this->assertTrue($coconutBearing['is_bearing']);
+        $this->assertSame('Bearing', $coconutBearing['bearing_status']);
 
         // Mango peak bearing (20 yrs)
         $mangoPeak = $calculator->getPlantUnitValue('Mango', 20);
         $this->assertEquals(5000.00, $mangoPeak['unit_value']);
-        $this->assertTrue($mangoPeak['is_bearing']);
+        $this->assertSame('Bearing', $mangoPeak['bearing_status']);
+
+        $mangoNonBearing = $calculator->getPlantUnitValue('Mango', 20, 'Non-bearing');
+        $this->assertEquals(800.00, $mangoNonBearing['unit_value']);
+        $this->assertSame('Non-bearing', $mangoNonBearing['bearing_status']);
+
+        $calamansi = $calculator->getPlantUnitValue('Calamansi', 15, 'Bearing');
+        $this->assertEquals(900.00, $calamansi['unit_value']);
+
+        $timber = $calculator->getPlantUnitValue('Timber / Mahogany', 10, 'N/A');
+        $this->assertSame('N/A', $timber['bearing_status']);
+        $this->assertSame('9-15 years', $timber['age_bracket']);
 
         // Mango old (45 yrs)
         $mangoOld = $calculator->getPlantUnitValue('Mango', 45);
@@ -172,6 +184,230 @@ class AssessmentEnhancementsTest extends TestCase
         $this->assertEquals(2027, $res->json('annual_tax_increase.projections.1.year'));
     }
 
+    public function test_assessment_level_is_derived_from_actual_use_not_classification(): void
+    {
+        $response = $this->actingAs($this->clerk)->postJson('/api/assessments/calculate', [
+            'is_taxable' => true,
+            'items' => [
+                [
+                    'item_type' => 'Land',
+                    'classification' => 'Residential',
+                    'actual_use' => 'Commercial',
+                    'area_sqm' => 100,
+                    'unit_value' => 1000,
+                    'assessment_level_pct' => 20,
+                ],
+                [
+                    'item_type' => 'Land',
+                    'classification' => 'Commercial',
+                    'actual_use' => 'Residential',
+                    'area_sqm' => 100,
+                    'unit_value' => 1000,
+                    'assessment_level_pct' => 50,
+                ],
+                [
+                    'item_type' => 'Land',
+                    'classification' => 'Residential',
+                    'actual_use' => 'Special - Hospital',
+                    'area_sqm' => 100,
+                    'unit_value' => 1000,
+                ],
+                [
+                    'item_type' => 'Land',
+                    'classification' => 'Commercial',
+                    'actual_use' => 'Special - Government / Religious (Exempt)',
+                    'area_sqm' => 100,
+                    'unit_value' => 1000,
+                    'assessment_level_pct' => 50,
+                ],
+            ],
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('items.0.assessment_level_pct', 50)
+            ->assertJsonPath('items.0.assessed_value', 50000)
+            ->assertJsonPath('items.1.assessment_level_pct', 20)
+            ->assertJsonPath('items.1.assessed_value', 20000)
+            ->assertJsonPath('items.2.assessment_level_pct', 15)
+            ->assertJsonPath('items.3.assessment_level_pct', 0)
+            ->assertJsonPath('items.3.assessed_value', 0)
+            ->assertJsonPath('total_assessed_value', 85000);
+    }
+
+    public function test_building_schedule_and_age_based_depreciation(): void
+    {
+        $scheduleResponse = $this->actingAs($this->clerk)->getJson('/api/assessments/building-schedule');
+        $scheduleResponse->assertOk()
+            ->assertJsonFragment([
+                'structural_type' => 'Type I - Reinforced Concrete',
+                'unit_value' => 15000,
+                'annual_depreciation_pct' => 1,
+                'maximum_depreciation_pct' => 80,
+            ])
+            ->assertJsonFragment([
+                'structural_type' => 'Type IV - Light Materials / Nipa / Bamboo',
+                'unit_value' => 3000,
+                'annual_depreciation_pct' => 5,
+                'maximum_depreciation_pct' => 80,
+            ]);
+
+        $yearBuilt = now()->year - 10;
+        $response = $this->actingAs($this->clerk)->postJson('/api/assessments/calculate', [
+            'is_taxable' => true,
+            'items' => [
+                [
+                    'item_type' => 'Building',
+                    'classification' => 'Residential',
+                    'actual_use' => 'Residential',
+                    'area_sqm' => 100,
+                    'unit_value' => 1,
+                    'adjustment_factor_pct' => 0,
+                    'details' => [
+                        'structural_type' => 'Type II - Semi-Concrete',
+                        'number_of_storeys' => 2,
+                        'year_built' => $yearBuilt,
+                    ],
+                ],
+                [
+                    'item_type' => 'Building',
+                    'classification' => 'Residential',
+                    'actual_use' => 'Residential',
+                    'area_sqm' => 100,
+                    'unit_value' => 4000,
+                    'adjustment_factor_pct' => 0,
+                    'details' => [
+                        'structural_type' => 'Type III - Strong Wood',
+                        'year_built' => now()->year - 100,
+                        'manual_unit_value' => true,
+                        'manual_depreciation' => true,
+                        'depreciation_pct' => 10,
+                    ],
+                ],
+                [
+                    'item_type' => 'Building',
+                    'classification' => 'Residential',
+                    'actual_use' => 'Residential',
+                    'area_sqm' => 250,
+                    'unit_value' => 10000,
+                    'adjustment_factor_pct' => 0,
+                    'details' => [
+                        'structural_type' => 'Type II - Semi-Concrete',
+                        'number_of_storeys' => 3,
+                        'year_built' => now()->year - 20,
+                        'floor_valuations' => [
+                            ['floor' => 1, 'area_sqm' => 100, 'unit_value' => 15000],
+                            ['floor' => 2, 'area_sqm' => 80, 'unit_value' => 12000],
+                            ['floor' => 3, 'area_sqm' => 70, 'unit_value' => 10000],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('items.0.unit_value', 10000)
+            ->assertJsonPath('items.0.details.age_years', 10)
+            ->assertJsonPath('items.0.details.depreciation_pct', 15)
+            ->assertJsonPath('items.0.base_market_value', 1000000)
+            ->assertJsonPath('items.0.market_value', 850000)
+            ->assertJsonPath('items.1.unit_value', 4000)
+            ->assertJsonPath('items.1.details.depreciation_pct', 10)
+            ->assertJsonPath('items.1.market_value', 360000)
+            ->assertJsonPath('items.2.base_market_value', 3160000)
+            ->assertJsonPath('items.2.details.depreciation_pct', 30)
+            ->assertJsonPath('items.2.market_value', 2212000);
+
+        $capped = app(AppraisalCalculationService::class)->computeTotals([
+            [
+                'item_type' => 'Building',
+                'classification' => 'Residential',
+                'actual_use' => 'Residential',
+                'area_sqm' => 10,
+                'unit_value' => 3000,
+                'adjustment_factor_pct' => 0,
+                'details' => [
+                    'structural_type' => 'Type IV - Light Materials / Nipa / Bamboo',
+                    'year_built' => now()->year - 100,
+                ],
+            ],
+        ], true);
+        $this->assertEquals(80, $capped['items'][0]['details']['depreciation_pct']);
+        $this->assertEquals(6000, $capped['items'][0]['market_value']);
+    }
+
+    public function test_building_submission_requires_faas_fields_and_assessor_can_update_pricing(): void
+    {
+        $workflow = app(AssessmentWorkflowService::class);
+        $draft = $workflow->saveDraft($this->application, [
+            'is_taxable' => true,
+            'effective_year' => 2026,
+            'effective_quarter' => 1,
+            'items' => [[
+                'item_type' => 'Building',
+                'classification' => 'Residential',
+                'actual_use' => 'Residential',
+                'area_sqm' => 100,
+                'unit_value' => 15000,
+                'adjustment_factor_pct' => 0,
+                'details' => ['structural_type' => 'Type I - Reinforced Concrete'],
+            ]],
+        ], $this->clerk);
+
+        $this->actingAs($this->clerk)
+            ->postJson("/api/applications/{$this->application->id}/assessment/submit")
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('items');
+
+        $draft = $workflow->saveDraft($this->application, [
+            'is_taxable' => true,
+            'effective_year' => 2026,
+            'effective_quarter' => 1,
+            'items' => [[
+                'item_type' => 'Building',
+                'classification' => 'Residential',
+                'actual_use' => 'Commercial',
+                'area_sqm' => 100,
+                'unit_value' => 15000,
+                'adjustment_factor_pct' => 0,
+                'details' => [
+                    'structural_type' => 'Type I - Reinforced Concrete',
+                    'number_of_storeys' => 2,
+                    'year_built' => now()->year - 5,
+                ],
+            ]],
+        ], $this->clerk);
+
+        $this->actingAs($this->clerk)
+            ->postJson("/api/applications/{$this->application->id}/assessment/submit")
+            ->assertOk();
+
+        $pricingResponse = $this->actingAs($this->assessor)->postJson(
+            "/api/applications/{$this->application->id}/assessment/building-pricing",
+            [
+                'items' => [[
+                    'id' => $draft->items->first()->id,
+                    'area_sqm' => 100,
+                    'unit_value' => 16800,
+                    'depreciation_pct' => 12,
+                    'floor_valuations' => [
+                        ['floor' => 1, 'area_sqm' => 60, 'unit_value' => 18000],
+                        ['floor' => 2, 'area_sqm' => 40, 'unit_value' => 15000],
+                    ],
+                ]],
+            ],
+        );
+
+        $pricingResponse->assertOk()
+            ->assertJsonPath('items.0.details.depreciation_pct', 12)
+            ->assertJsonPath('items.0.details.manual_unit_value', true)
+            ->assertJsonPath('items.0.details.manual_depreciation', true)
+            ->assertJsonPath('items.0.details.unit_value_source', 'per_floor_valuation')
+            ->assertJsonPath('items.0.details.floor_valuations.0.area_sqm', 60)
+            ->assertJsonPath('items.0.details.floor_valuations.1.unit_value', 15000);
+        $this->assertEquals(16800, (float) $pricingResponse->json('items.0.unit_value'));
+        $this->assertEquals(1478400, (float) $pricingResponse->json('items.0.market_value'));
+    }
+
     public function test_save_assessment_with_annual_tax_increase_and_plants(): void
     {
         $payload = [
@@ -216,6 +452,225 @@ class AssessmentEnhancementsTest extends TestCase
         $showRes->assertOk();
         $showRes->assertJsonPath('annual_tax_increase.enabled', true);
         $showRes->assertJsonPath('valuation_summary.breakdown.plants_trees.total_trees', 50);
+    }
+
+    public function test_assessor_can_apply_land_price_modifiers_during_review(): void
+    {
+        $workflow = app(AssessmentWorkflowService::class);
+        $assessment = $workflow->saveDraft($this->application, [
+            'is_taxable' => true,
+            'effective_year' => 2026,
+            'effective_quarter' => 1,
+            'items' => [
+                [
+                    'item_type' => 'Land',
+                    'classification' => 'Agricultural',
+                    'actual_use' => 'Agricultural',
+                    'area_sqm' => 1000,
+                    'unit_value' => 500,
+                    'assessment_level_pct' => 40,
+                ],
+            ],
+        ], $this->clerk);
+        $workflow->submitForReview($assessment, $this->clerk);
+
+        $response = $this->actingAs($this->assessor)->postJson(
+            "/api/applications/{$this->application->id}/assessment/price-adjustments",
+            [
+                'items' => [
+                    [
+                        'id' => $assessment->items->first()->id,
+                        'price_modifiers' => [
+                            'urban_proximity' => 30,
+                            'major_road_access' => 0,
+                            'commercial_zone' => 0,
+                            'remote_landlocked' => 0,
+                            'regular_flooding' => -20,
+                            'steep_slope' => 0,
+                            'fault_line' => 0,
+                            'flat_lot' => 10,
+                            'regular_shape' => 0,
+                            'elevated_lot' => 0,
+                            'depressed_swampy' => 0,
+                            'manual_adjustment' => 0,
+                        ],
+                    ],
+                ],
+            ],
+        );
+
+        $response->assertOk()->assertJsonPath('status', 'UnderReview');
+        $this->assertEquals(20, (float) $response->json('items.0.adjustment_factor_pct'));
+        $this->assertEquals(600000, (float) $response->json('items.0.market_value'));
+        $this->assertEquals(240000, (float) $response->json('items.0.assessed_value'));
+        $this->assertEquals(30, (float) $response->json('items.0.details.price_modifiers.urban_proximity'));
+
+        $this->assertEquals(600000, (float) $assessment->fresh()->total_market_value);
+        $this->assertEquals(240000, (float) $assessment->fresh()->total_assessed_value);
+        $this->assertEquals(20, (float) $assessment->items()->first()->adjustment_factor_pct);
+
+        $this->actingAs($this->assessor)->postJson(
+            "/api/applications/{$this->application->id}/assessment/price-adjustments",
+            [
+                'items' => [
+                    [
+                        'id' => $assessment->items->first()->id,
+                        'price_modifiers' => [
+                            'urban_proximity' => 0,
+                            'major_road_access' => 0,
+                            'commercial_zone' => 0,
+                            'remote_landlocked' => -50,
+                            'regular_flooding' => -50,
+                            'steep_slope' => -50,
+                            'fault_line' => 0,
+                            'flat_lot' => 0,
+                            'regular_shape' => 0,
+                            'elevated_lot' => 0,
+                            'depressed_swampy' => 0,
+                            'manual_adjustment' => 0,
+                        ],
+                    ],
+                ],
+            ],
+        )->assertUnprocessable();
+
+        $this->assertEquals(600000, (float) $assessment->fresh()->total_market_value);
+    }
+
+    public function test_administrator_can_save_land_modifiers_and_building_pricing_during_review(): void
+    {
+        $admin = User::factory()->create(['role' => UserRole::Administrator]);
+        $workflow = app(AssessmentWorkflowService::class);
+        $assessment = $workflow->saveDraft($this->application, [
+            'is_taxable' => true,
+            'effective_year' => 2026,
+            'effective_quarter' => 1,
+            'items' => [
+                [
+                    'item_type' => 'Land',
+                    'classification' => 'Agricultural',
+                    'actual_use' => 'Agricultural',
+                    'area_sqm' => 1000,
+                    'unit_value' => 500,
+                    'assessment_level_pct' => 40,
+                ],
+                [
+                    'item_type' => 'Building',
+                    'classification' => 'Residential',
+                    'actual_use' => 'Residential',
+                    'area_sqm' => 100,
+                    'unit_value' => 10000,
+                    'assessment_level_pct' => 20,
+                    'details' => [
+                        'structural_type' => 'Type I - Reinforced Concrete',
+                        'number_of_storeys' => 1,
+                        'year_built' => now()->year - 5,
+                    ],
+                ],
+            ],
+        ], $this->clerk);
+        $workflow->submitForReview($assessment, $this->clerk);
+
+        $items = $assessment->items->keyBy('item_type');
+        $landResponse = $this->actingAs($admin)->postJson(
+            "/api/applications/{$this->application->id}/assessment/price-adjustments",
+            [
+                'items' => [[
+                    'id' => $items['Land']->id,
+                    'price_modifiers' => [
+                        'urban_proximity' => 20,
+                        'major_road_access' => 0,
+                        'commercial_zone' => 0,
+                        'remote_landlocked' => 0,
+                        'regular_flooding' => 0,
+                        'steep_slope' => 0,
+                        'fault_line' => 0,
+                        'flat_lot' => 0,
+                        'regular_shape' => 0,
+                        'elevated_lot' => 0,
+                        'depressed_swampy' => 0,
+                        'manual_adjustment' => 0,
+                    ],
+                ]],
+            ],
+        )->assertOk();
+        $landResult = collect($landResponse->json('items'))->firstWhere('item_type', 'Land');
+        $this->assertEquals(20, (float) $landResult['adjustment_factor_pct']);
+        $this->assertEquals(600000, (float) $landResult['market_value']);
+
+        $buildingResponse = $this->actingAs($admin)->postJson(
+            "/api/applications/{$this->application->id}/assessment/building-pricing",
+            [
+                'items' => [[
+                    'id' => $items['Building']->id,
+                    'area_sqm' => 100,
+                    'unit_value' => 12000,
+                    'depreciation_pct' => 10,
+                    'floor_valuations' => [],
+                ]],
+            ],
+        )->assertOk();
+        $buildingResult = collect($buildingResponse->json('items'))->firstWhere('item_type', 'Building');
+        $this->assertEquals(12000, (float) $buildingResult['unit_value']);
+        $this->assertEquals(10, (float) $buildingResult['details']['depreciation_pct']);
+        $this->assertEquals(1080000, (float) $buildingResult['market_value']);
+    }
+
+    public function test_custom_plant_price_requires_administrator_before_submission(): void
+    {
+        $payload = [
+            'pin' => '010-01-0001-001',
+            'arp_number' => '010-01-0001',
+            'is_taxable' => true,
+            'effective_year' => 2026,
+            'effective_quarter' => 1,
+            'items' => [
+                [
+                    'item_type' => 'Plants/Trees',
+                    'classification' => 'Agricultural',
+                    'actual_use' => 'Agricultural',
+                    'area_sqm' => 10,
+                    'unit_value' => 999,
+                    'assessment_level_pct' => 40,
+                    'details' => [
+                        'plant_kind' => 'Other',
+                        'custom_plant_kind' => 'Native fruit tree',
+                        'age_years' => 15,
+                        'age_bracket' => '10-20 years',
+                        'bearing_status' => 'Bearing',
+                        'quantity_trees' => 10,
+                    ],
+                ],
+            ],
+        ];
+
+        $draftRes = $this->actingAs($this->clerk)->postJson(
+            "/api/applications/{$this->application->id}/assessment",
+            $payload
+        );
+        $draftRes->assertOk();
+        $this->assertEquals(0, (float) Assessment::first()->items()->first()->unit_value);
+
+        $this->actingAs($this->clerk)
+            ->postJson("/api/applications/{$this->application->id}/assessment/submit")
+            ->assertUnprocessable();
+
+        $admin = User::factory()->create([
+            'role' => UserRole::Administrator,
+            'username' => 'pricing_admin',
+        ]);
+        $payload['items'][0]['unit_value'] = 1250;
+        $payload['items'][0]['details']['manual_unit_value'] = true;
+
+        $this->actingAs($admin)
+            ->postJson("/api/applications/{$this->application->id}/assessment", $payload)
+            ->assertOk();
+        $this->assertEquals(1250, (float) Assessment::first()->items()->first()->unit_value);
+        $this->actingAs($admin)->getJson('/api/assessments')->assertOk();
+
+        $this->actingAs($this->clerk)
+            ->postJson("/api/applications/{$this->application->id}/assessment/submit")
+            ->assertOk();
     }
 
     public function test_reassessment_for_price_increase_and_decrease(): void

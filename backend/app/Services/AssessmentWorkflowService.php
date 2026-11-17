@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\UserRole;
 use App\Models\Application;
 use App\Models\Assessment;
 use App\Models\AssessmentItem;
@@ -36,6 +37,31 @@ class AssessmentWorkflowService
         return DB::transaction(function () use ($application, $payload, $user) {
             $isTaxable = (bool) Arr::get($payload, 'is_taxable', !$application->tax_exempt);
             $itemsData = Arr::get($payload, 'items', []);
+            $isAdministrator = $user->role === UserRole::Administrator;
+            foreach ($itemsData as &$itemData) {
+                if (! in_array(Arr::get($itemData, 'item_type'), ['Plants/Trees', 'Plants & Trees'], true)) {
+                    continue;
+                }
+
+                $details = Arr::get($itemData, 'details', []);
+                $plantKind = trim((string) Arr::get($details, 'plant_kind', 'Coconut'));
+                if (strcasecmp($plantKind, 'Other') === 0) {
+                    if ($isAdministrator && (trim((string) Arr::get($details, 'custom_plant_kind', '')) === '' || (float) Arr::get($itemData, 'unit_value', 0) <= 0)) {
+                        throw ValidationException::withMessages([
+                            'items' => 'Enter the custom plant/tree name and a positive unit value.',
+                        ]);
+                    }
+                    if (! $isAdministrator) {
+                        $itemData['unit_value'] = 0;
+                    }
+                    $details['manual_unit_value'] = $isAdministrator;
+                } elseif (! $isAdministrator) {
+                    $details['manual_unit_value'] = false;
+                }
+
+                $itemData['details'] = $details;
+            }
+            unset($itemData);
             $annualIncreasePct = (float) Arr::get($payload, 'annual_tax_increase_pct', 0.0);
             $annualIncreaseEnabled = (bool) Arr::get($payload, 'annual_tax_increase_enabled', false);
             $effectiveYear = (int) Arr::get($payload, 'effective_year', date('Y'));
@@ -81,12 +107,275 @@ class AssessmentWorkflowService
     }
 
     /**
+     * Save land-value modifiers supplied by an assessor while an assessment is under review.
+     */
+    public function updateLandPriceAdjustments(Assessment $assessment, array $items, User $user): Assessment
+    {
+        if (
+            ! in_array($user->role, [UserRole::MunicipalAssessor, UserRole::Administrator], true)
+            || $assessment->status !== 'UnderReview'
+        ) {
+            throw ValidationException::withMessages([
+                'status' => 'Land price adjustments can only be saved by an assessor or administrator during review.',
+            ]);
+        }
+
+        $modifierRanges = [];
+        foreach (AppraisalCalculationService::getModifierSchedule() as $modifier) {
+            $minimum = (float) $modifier['min'];
+            $maximum = (float) $modifier['max'];
+            $direction = $minimum >= 0
+                ? 'positive'
+                : ($maximum <= 0 ? 'negative' : 'either');
+            $modifierRanges[$modifier['key']] = [$minimum, $maximum, $direction];
+        }
+
+        return DB::transaction(function () use ($assessment, $items, $user, $modifierRanges) {
+            $assessment->refresh();
+            $assessment->loadMissing(['items', 'application']);
+            if ($assessment->status !== 'UnderReview') {
+                throw ValidationException::withMessages([
+                    'status' => 'This assessment is no longer under review.',
+                ]);
+            }
+
+            $seenIds = [];
+            foreach ($items as $index => $entry) {
+                $itemId = (string) Arr::get($entry, 'id', '');
+                if (isset($seenIds[$itemId])) {
+                    throw ValidationException::withMessages([
+                        'items' => 'A land item may only be adjusted once per request.',
+                    ]);
+                }
+                $seenIds[$itemId] = true;
+
+                $assessmentItem = $assessment->items->firstWhere('id', $itemId);
+                if (!$assessmentItem || $assessmentItem->item_type !== 'Land') {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.id" => 'The selected item is not a land parcel in this assessment.',
+                    ]);
+                }
+
+                $modifiers = Arr::get($entry, 'price_modifiers', []);
+                $unknownKeys = array_diff(array_keys($modifiers), array_keys($modifierRanges));
+                if ($unknownKeys) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.price_modifiers" => 'One or more price modifiers are not supported.',
+                    ]);
+                }
+
+                $normalizedModifiers = [];
+                foreach ($modifierRanges as $key => [$minimum, $maximum, $direction]) {
+                    $value = (float) Arr::get($modifiers, $key, 0);
+                    $validDirection = $direction === 'positive'
+                        ? $value >= 0
+                        : ($direction === 'negative' ? $value <= 0 : true);
+                    $validMagnitude = $value == 0.0 || ($value >= $minimum && $value <= $maximum);
+                    if (!$validDirection || !$validMagnitude) {
+                        throw ValidationException::withMessages([
+                            "items.{$index}.price_modifiers.{$key}" => 'The modifier is outside its permitted range.',
+                        ]);
+                    }
+                    $normalizedModifiers[$key] = $value;
+                }
+
+                if (array_sum($normalizedModifiers) < -100) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.price_modifiers" => 'Combined discounts cannot reduce the market value below zero.',
+                    ]);
+                }
+
+                $details = $assessmentItem->details ?? [];
+                $details['price_modifiers'] = $normalizedModifiers;
+                $assessmentItem->details = $details;
+                $assessmentItem->adjustment_factor_pct = array_sum($normalizedModifiers);
+                $assessmentItem->save();
+            }
+
+            $itemsData = $assessment->items()->get()->map(function (AssessmentItem $item) {
+                return [
+                    'id' => $item->id,
+                    'item_type' => $item->item_type,
+                    'classification' => $item->classification,
+                    'actual_use' => $item->actual_use,
+                    'area_sqm' => (float) $item->area_sqm,
+                    'unit_value' => (float) $item->unit_value,
+                    'adjustment_factor_pct' => (float) $item->adjustment_factor_pct,
+                    'assessment_level_pct' => (float) $item->assessment_level_pct,
+                    'details' => $item->details ?? [],
+                ];
+            })->all();
+
+            $computed = $this->calculator->computeTotals(
+                $itemsData,
+                $assessment->taxability_status === 'Taxable',
+                ['barangay' => $assessment->application->barangay ?? ''],
+            );
+
+            foreach ($computed['items'] as $index => $computedItem) {
+                $assessment->items()->whereKey($itemsData[$index]['id'])->update($computedItem);
+            }
+
+            $assessment->update([
+                'total_market_value' => $computed['total_market_value'],
+                'total_assessed_value' => $computed['total_assessed_value'],
+            ]);
+
+            $this->recordHistory(
+                $assessment,
+                'UnderReview',
+                'UnderReview',
+                $user,
+                'Land price adjustments updated by ' . $user->role->value
+            );
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
+        });
+    }
+
+    /**
+     * Save building pricing entered by an assessor during review.
+     */
+    public function updateBuildingPricing(Assessment $assessment, array $items, User $user): Assessment
+    {
+        if (
+            ! in_array($user->role, [UserRole::MunicipalAssessor, UserRole::Administrator], true)
+            || $assessment->status !== 'UnderReview'
+        ) {
+            throw ValidationException::withMessages([
+                'status' => 'Building pricing can only be saved by an assessor or administrator during review.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($assessment, $items, $user) {
+            $assessment->refresh();
+            $assessment->loadMissing(['items', 'application']);
+            if ($assessment->status !== 'UnderReview') {
+                throw ValidationException::withMessages([
+                    'status' => 'This assessment is no longer under review.',
+                ]);
+            }
+
+            $seenIds = [];
+            foreach ($items as $index => $entry) {
+                $itemId = (string) Arr::get($entry, 'id', '');
+                if (isset($seenIds[$itemId])) {
+                    throw ValidationException::withMessages([
+                        'items' => 'A building item may only be adjusted once per request.',
+                    ]);
+                }
+                $seenIds[$itemId] = true;
+
+                $assessmentItem = $assessment->items->firstWhere('id', $itemId);
+                if (!$assessmentItem || $assessmentItem->item_type !== 'Building') {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.id" => 'The selected item is not a building in this assessment.',
+                    ]);
+                }
+
+                $details = $assessmentItem->details ?? [];
+                $details['manual_unit_value'] = true;
+                $details['manual_depreciation'] = true;
+                $details['depreciation_pct'] = (float) Arr::get($entry, 'depreciation_pct');
+                if (array_key_exists('floor_valuations', $entry)) {
+                    if ($entry['floor_valuations'] === []) {
+                        unset($details['floor_valuations']);
+                    } else {
+                        $details['floor_valuations'] = $entry['floor_valuations'];
+                        if (array_key_exists('area_sqm', $entry)) {
+                            $assessmentItem->area_sqm = (float) $entry['area_sqm'];
+                        }
+                    }
+                }
+                $assessmentItem->unit_value = (float) Arr::get($entry, 'unit_value');
+                $assessmentItem->details = $details;
+                $assessmentItem->save();
+            }
+
+            $itemsData = $assessment->items()->get()->map(fn (AssessmentItem $item) => [
+                'id' => $item->id,
+                'item_type' => $item->item_type,
+                'classification' => $item->classification,
+                'actual_use' => $item->actual_use,
+                'area_sqm' => (float) $item->area_sqm,
+                'unit_value' => (float) $item->unit_value,
+                'adjustment_factor_pct' => (float) $item->adjustment_factor_pct,
+                'assessment_level_pct' => (float) $item->assessment_level_pct,
+                'details' => $item->details ?? [],
+            ])->all();
+
+            $computed = $this->calculator->computeTotals(
+                $itemsData,
+                $assessment->taxability_status === 'Taxable',
+                ['barangay' => $assessment->application->barangay ?? ''],
+            );
+
+            foreach ($computed['items'] as $index => $computedItem) {
+                $assessment->items()->whereKey($itemsData[$index]['id'])->update($computedItem);
+            }
+
+            $assessment->update([
+                'total_market_value' => $computed['total_market_value'],
+                'total_assessed_value' => $computed['total_assessed_value'],
+            ]);
+
+            $this->recordHistory(
+                $assessment,
+                'UnderReview',
+                'UnderReview',
+                $user,
+                'Building pricing updated by ' . $user->role->value
+            );
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
+        });
+    }
+
+    /**
      * Submit assessment for Municipal Assessor review.
      */
     public function submitForReview(Assessment $assessment, User $user): Assessment
     {
         if (!in_array($assessment->status, ['Draft', 'Returned'])) {
             throw ValidationException::withMessages(['status' => 'Only draft or returned assessments can be submitted.']);
+        }
+
+        foreach ($assessment->items as $item) {
+            $details = $item->details ?? [];
+            if ($item->item_type === 'Building') {
+                $structuralType = (string) Arr::get($details, 'structural_type', '');
+                $allowedTypes = array_column(AppraisalCalculationService::getBuildingSchedule(), 'structural_type');
+                $yearBuilt = filter_var(Arr::get($details, 'year_built'), FILTER_VALIDATE_INT);
+                $storeys = filter_var(Arr::get($details, 'number_of_storeys'), FILTER_VALIDATE_INT);
+                $depreciationPct = (float) Arr::get($details, 'depreciation_pct', 0);
+
+                if (
+                    !in_array($structuralType, $allowedTypes, true)
+                    || (float) $item->area_sqm <= 0
+                    || $storeys === false
+                    || $storeys < 1
+                    || $yearBuilt === false
+                    || $yearBuilt < 1800
+                    || $yearBuilt > now()->year
+                    || (float) $item->unit_value <= 0
+                    || $depreciationPct < 0
+                    || $depreciationPct > 80
+                ) {
+                    throw ValidationException::withMessages([
+                        'items' => 'Each building needs a structural type, positive floor area and unit value, at least one storey, a valid year built, and depreciation between 0% and 80%.',
+                    ]);
+                }
+            }
+
+            if (
+                in_array($item->item_type, ['Plants/Trees', 'Plants & Trees'], true)
+                && strcasecmp((string) Arr::get($details, 'plant_kind', ''), 'Other') === 0
+                && (trim((string) Arr::get($details, 'custom_plant_kind', '')) === '' || (float) $item->unit_value <= 0)
+            ) {
+                throw ValidationException::withMessages([
+                    'items' => 'A custom plant/tree needs an administrator-entered name and unit value before submission.',
+                ]);
+            }
         }
 
         return DB::transaction(function () use ($assessment, $user) {

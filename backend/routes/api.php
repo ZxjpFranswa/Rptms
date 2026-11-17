@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\LandPhotoController;
 use App\Http\Controllers\Api\SettingController;
+use App\Http\Controllers\Api\SmvAdministrationController;
 use App\Http\Controllers\Api\TaxpayerController;
 use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
@@ -49,17 +50,23 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Assessment & Appraisal Routes
     Route::get('assessments', [AssessmentController::class, 'index'])
-        ->middleware('role:Assessment Clerk,Municipal Assessor');
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
     Route::post('assessments/calculate', [AssessmentController::class, 'calculate']);
     Route::get('assessments/smv', [AssessmentController::class, 'smvValues']);
+    Route::get('assessments/building-schedule', [AssessmentController::class, 'buildingSchedule']);
     Route::get('assessments/plants-schedule', [AssessmentController::class, 'plantsSchedule']);
+    Route::get('assessments/modifier-schedule', [AssessmentController::class, 'modifierSchedule']);
     Route::post('assessments/plants/lookup', [AssessmentController::class, 'lookupPlantValue']);
     Route::get('assessments/review-queue', [AssessmentController::class, 'reviewQueue'])
         ->middleware('role:Municipal Assessor');
 
     Route::get('applications/{application}/assessment', [AssessmentController::class, 'show']);
     Route::post('applications/{application}/assessment', [AssessmentController::class, 'store'])
-        ->middleware('role:Assessment Clerk');
+        ->middleware('role:Assessment Clerk,Administrator');
+    Route::post('applications/{application}/assessment/price-adjustments', [AssessmentController::class, 'updateLandPriceAdjustments'])
+        ->middleware('role:Municipal Assessor,Administrator');
+    Route::post('applications/{application}/assessment/building-pricing', [AssessmentController::class, 'updateBuildingPricing'])
+        ->middleware('role:Municipal Assessor,Administrator');
     Route::post('applications/{application}/assessment/submit', [AssessmentController::class, 'submit'])
         ->middleware('role:Assessment Clerk');
     Route::post('applications/{application}/assessment/approve', [AssessmentController::class, 'approve'])
@@ -102,6 +109,22 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('role:Assessment Clerk');
 
     Route::middleware('role:Administrator')->group(function () {
+        Route::get('admin/smv', [SmvAdministrationController::class, 'index']);
+        Route::post('admin/smv/land', [SmvAdministrationController::class, 'storeLand']);
+        Route::put('admin/smv/land/{id}', [SmvAdministrationController::class, 'updateLand']);
+        Route::delete('admin/smv/land/{id}', [SmvAdministrationController::class, 'deleteLand']);
+        Route::post('admin/smv/buildings', [SmvAdministrationController::class, 'storeBuilding']);
+        Route::put('admin/smv/buildings/{id}', [SmvAdministrationController::class, 'updateBuilding']);
+        Route::delete('admin/smv/buildings/{id}', [SmvAdministrationController::class, 'deleteBuilding']);
+        Route::post('admin/smv/plants', [SmvAdministrationController::class, 'storePlant']);
+        Route::put('admin/smv/plants/{id}', [SmvAdministrationController::class, 'updatePlant']);
+        Route::delete('admin/smv/plants/{id}', [SmvAdministrationController::class, 'deletePlant']);
+        Route::post('admin/smv/assessment-levels', [SmvAdministrationController::class, 'storeAssessmentLevel']);
+        Route::put('admin/smv/assessment-levels/{id}', [SmvAdministrationController::class, 'updateAssessmentLevel']);
+        Route::delete('admin/smv/assessment-levels/{id}', [SmvAdministrationController::class, 'deleteAssessmentLevel']);
+        Route::post('admin/smv/modifiers', [SmvAdministrationController::class, 'storeModifier']);
+        Route::put('admin/smv/modifiers/{id}', [SmvAdministrationController::class, 'updateModifier']);
+        Route::delete('admin/smv/modifiers/{id}', [SmvAdministrationController::class, 'deleteModifier']);
         Route::get('users', [UserController::class, 'index']);
         Route::post('users', [UserController::class, 'store']);
         Route::patch('users/{user}', [UserController::class, 'update']);

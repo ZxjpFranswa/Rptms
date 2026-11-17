@@ -16,6 +16,7 @@ class SmvUnitValue extends Model
     protected $fillable = [
         'barangay',
         'classification',
+        'sub_classification',
         'actual_use',
         'unit_value',
         'revision_year',

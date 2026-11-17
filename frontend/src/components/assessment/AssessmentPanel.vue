@@ -98,7 +98,7 @@
 
         <!-- TAB 1: ITEMS & APPRAISAL -->
         <div v-show="activePanelTab === 'items'" class="space-y-6">
-          <!-- Record header & Annual Escalation settings -->
+          <!-- Record header and RPVARA guidance -->
           <div class="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
             <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
               <label class="text-sm">
@@ -121,37 +121,24 @@
               </label>
             </div>
 
-            <!-- Yearly Tax Increase Annually Setting -->
-            <div class="pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-50/60 p-3 rounded-lg border border-amber-100">
-              <div class="flex items-center gap-2">
-                <input
-                  id="annualIncreaseToggle"
-                  v-model="form.annual_tax_increase_enabled"
-                  type="checkbox"
-                  :disabled="!canEdit"
-                  class="w-4 h-4 rounded text-amber-600 focus:ring-amber-500"
-                />
-                <label for="annualIncreaseToggle" class="text-xs font-bold text-gray-800 cursor-pointer">
-                  Yearly Tax Increase Annually (Annual Escalation)
-                </label>
-                <span class="text-[11px] text-gray-500 hidden sm:inline">
-                  — Automatically computes compounding annual value &amp; tax increments.
-                </span>
-              </div>
-
-              <div v-if="form.annual_tax_increase_enabled" class="flex items-center gap-2">
-                <span class="text-xs font-semibold text-gray-700 whitespace-nowrap">Annual Rate (%/yr):</span>
-                <input
-                  v-model.number="form.annual_tax_increase_pct"
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="50"
-                  :disabled="!canEdit"
-                  class="w-20 px-2 py-1 border border-amber-300 rounded text-xs font-bold text-gray-900 bg-white"
-                />
-                <span class="text-xs text-amber-800 font-bold">%</span>
-              </div>
+            <div class="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-950 space-y-1">
+              <p>
+                <strong>General Revision:</strong> LGUs update their Schedule of Market Values and conduct a general
+                revision every three years (RA 12001, Section 19).
+              </p>
+              <p>
+                <strong>First-year tax protection:</strong> In the first year an approved SMV takes effect, the increase
+                in real property taxes is capped at 6% of the prior real property taxes assessed (Section 29). This is
+                a tax cap, not a cap on market or assessed property value.
+              </p>
+              <a
+                class="inline-block font-semibold underline"
+                href="https://lawphil.net/statutes/repacts/ra2024/ra_12001_2024.html"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Republic Act No. 12001 (2024)
+              </a>
             </div>
           </div>
 
@@ -179,12 +166,15 @@
                     {{ item.item_type }} #{{ i + 1 }}
                   </span>
                   <span v-if="item.item_type === 'Plants/Trees'" class="text-xs text-emerald-700 font-semibold">
-                    {{ item.details?.plant_kind ?? 'Plant' }} · {{ item.details?.age_years ?? 0 }} yrs old
+                    {{ displayedPlantSpecies(item) }} · {{ displayedPlantAgeBracket(item) }}
+                  </span>
+                  <span v-else-if="item.item_type === 'Building'" class="text-xs text-purple-700 font-semibold">
+                    {{ buildingSummary(item) }}
                   </span>
                 </div>
 
                 <button
-                  v-if="canEdit && form.items.length > 1"
+                  v-if="canEdit && form.items.length > 1 && !(item.item_type === 'Land' && i === 0)"
                   type="button"
                   class="text-xs font-semibold text-red-600 hover:text-red-800"
                   @click="removeItem(i)"
@@ -195,46 +185,60 @@
 
               <!-- Item Fields -->
               <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <label class="text-sm">
-                  <span class="lbl">Item Type</span>
-                  <select v-model="item.item_type" :disabled="!canEdit" class="field" @change="onTypeChange(item)">
-                    <option>Land</option>
-                    <option>Building</option>
-                    <option>Machinery</option>
-                    <option>Plants/Trees</option>
-                  </select>
-                </label>
-
                 <!-- Plants/Trees Specific Inputs -->
                 <template v-if="item.item_type === 'Plants/Trees'">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:col-span-2">
+                    <label class="text-sm">
+                      <span class="lbl">Plant / Tree Species</span>
+                      <select
+                        :value="item.details?.plant_kind ?? 'Coconut'"
+                        :disabled="!canEdit"
+                        class="field"
+                        @change="onPlantKindChange(item, ($event.target as HTMLSelectElement).value)"
+                      >
+                        <option v-for="sp in plantSpeciesList" :key="sp">{{ sp }}</option>
+                        <option>Other</option>
+                      </select>
+                    </label>
+                    <label v-if="item.details?.plant_kind === 'Other'" class="text-sm">
+                      <span class="lbl">Custom Plant / Tree Name</span>
+                      <input
+                        :value="item.details?.custom_plant_kind ?? ''"
+                        type="text"
+                        :disabled="!canEdit"
+                        class="field"
+                        placeholder="Enter plant/tree name"
+                        @input="onCustomPlantNameChange(item, ($event.target as HTMLInputElement).value)"
+                      />
+                    </label>
+                  </div>
+
                   <label class="text-sm">
-                    <span class="lbl">Plant / Tree Species</span>
+                    <span class="lbl">Age of Plant (Years)</span>
                     <select
-                      :value="item.details?.plant_kind ?? 'Coconut'"
+                      :value="displayedPlantAgeBracket(item)"
                       :disabled="!canEdit"
-                      class="field"
-                      @change="onPlantKindChange(item, ($event.target as HTMLSelectElement).value)"
+                      class="field font-bold text-emerald-700"
+                      @change="onPlantAgeBracketChange(item, ($event.target as HTMLSelectElement).value)"
                     >
-                      <option v-for="sp in plantSpeciesList" :key="sp">{{ sp }}</option>
+                      <option v-for="bracket in plantAgeBrackets" :key="bracket">{{ bracket }}</option>
                     </select>
                   </label>
 
                   <label class="text-sm">
-                    <span class="lbl">Age of Plant (Years)</span>
-                    <input
-                      :value="item.details?.age_years ?? 0"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="1"
+                    <span class="lbl">Bearing Status</span>
+                    <select
+                      :value="item.details?.bearing_status ?? item.details?.fruit_classification ?? 'Bearing'"
                       :disabled="!canEdit"
-                      class="field font-bold text-emerald-700"
-                      @input="onPlantAgeChange(item, ($event.target as HTMLInputElement).value)"
-                    />
+                      class="field"
+                      @change="onBearingStatusChange(item, ($event.target as HTMLSelectElement).value as 'Bearing' | 'Non-bearing' | 'N/A')"
+                    >
+                      <option v-for="status in plantBearingStatuses" :key="status">{{ status }}</option>
+                    </select>
                   </label>
 
                   <label class="text-sm">
-                    <span class="lbl">Quantity (No. of Trees / Hills)</span>
+                    <span class="lbl">Quantity</span>
                     <input
                       v-model.number="item.area_sqm"
                       type="number"
@@ -247,30 +251,169 @@
                   </label>
                 </template>
 
-                <!-- Standard Land/Building/Machinery Inputs -->
-                <template v-else>
+                <!-- Building Appraisal Inputs -->
+                <template v-else-if="item.item_type === 'Building'">
                   <label class="text-sm">
                     <span class="lbl">Classification</span>
                     <select v-model="item.classification" :disabled="!canEdit" class="field" @change="lookupSmv(item)">
-                      <option v-for="c in classes" :key="c">{{ c }}</option>
+                      <option v-if="!landClassifications.includes(item.classification)" :value="item.classification">
+                        {{ item.classification }} (existing)
+                      </option>
+                      <option v-for="c in landClassifications" :key="c">{{ c }}</option>
                     </select>
                   </label>
                   <label class="text-sm">
                     <span class="lbl">Actual Use</span>
-                    <select v-model="item.actual_use" :disabled="!canEdit" class="field" @change="lookupSmv(item)">
-                      <option v-for="c in classes" :key="c">{{ c }}</option>
+                    <select v-model="item.actual_use" :disabled="!canEdit" class="field" @change="onActualUseChange(item)">
+                      <option v-if="!actualUseOptions.includes(item.actual_use)" :value="item.actual_use">
+                        {{ item.actual_use }} (existing)
+                      </option>
+                      <option v-for="use in actualUseOptions" :key="use">{{ use }}</option>
                     </select>
                   </label>
                   <label class="text-sm">
-                    <span class="lbl">{{ item.item_type === 'Machinery' ? 'Quantity' : 'Area (sq.m)' }}</span>
+                    <span class="lbl">Structural Type</span>
+                    <div class="field bg-gray-50">{{ item.details?.structural_type || 'Not set' }}</div>
+                  </label>
+                  <label class="text-sm">
+                    <span class="lbl">Total Floor Area (all storeys) (sq.m)</span>
+                    <input
+                      v-model.number="item.area_sqm"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      :disabled="!canEdit || hasFloorValuations(item)"
+                      class="field"
+                    />
+                    <p class="mt-1 text-xs text-gray-500">Enter the combined floor area, not only the ground-floor footprint.</p>
+                  </label>
+                  <label class="text-sm">
+                    <span class="lbl">Number of Storeys</span>
+                    <input
+                      :value="item.details?.number_of_storeys ?? 1"
+                      type="number"
+                      min="1"
+                      step="1"
+                      :disabled="!canEdit"
+                      class="field"
+                      @input="setBuildingStoreys(item, ($event.target as HTMLInputElement).value)"
+                    />
+                  </label>
+                  <label class="text-sm">
+                    <span class="lbl">Year Built</span>
+                    <input
+                      :value="item.details?.year_built || ''"
+                      type="number"
+                      min="1800"
+                      :max="currentYear"
+                      :disabled="!canEdit"
+                      class="field"
+                      @input="setBuildingYear(item, ($event.target as HTMLInputElement).value)"
+                    />
+                    <p class="mt-1 text-xs text-gray-500">Age: {{ buildingAge(item) }} years</p>
+                  </label>
+                  <label class="col-span-full flex items-start gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      :checked="hasFloorValuations(item)"
+                      :disabled="!canEdit && !canAdjustBuildingPricing"
+                      class="mt-1 rounded border-gray-300 text-primary-600"
+                      @change="toggleFloorValuations(item, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span>
+                      Use different unit values by floor
+                      <span class="block text-xs text-gray-500">Enter each floor's area and local SMV rate when upper floors have different rates.</span>
+                    </span>
+                  </label>
+                  <div v-if="hasFloorValuations(item)" class="col-span-full space-y-3 rounded-lg border border-purple-100 bg-purple-50/40 p-3">
+                    <div class="grid grid-cols-[minmax(5rem,0.5fr)_1fr_1fr] gap-3 text-xs font-semibold uppercase tracking-wide text-gray-600">
+                      <span>Floor</span>
+                      <span>Floor Area (sq.m)</span>
+                      <span>Unit Value (₱/sq.m)</span>
+                    </div>
+                    <div
+                      v-for="floorValue in item.details?.floor_valuations ?? []"
+                      :key="floorValue.floor"
+                      class="grid grid-cols-[minmax(5rem,0.5fr)_1fr_1fr] items-center gap-3"
+                    >
+                      <span class="text-sm font-semibold text-gray-700">Floor {{ floorValue.floor }}</span>
+                      <input
+                        :value="floorValue.area_sqm"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        :disabled="!canEdit && !canAdjustBuildingPricing"
+                        class="field"
+                        :aria-label="`Floor ${floorValue.floor} area in square meters`"
+                        @input="setFloorArea(item, floorValue.floor, ($event.target as HTMLInputElement).value)"
+                        @blur="persistBuildingPricing(item)"
+                      />
+                      <input
+                        :value="floorValue.unit_value"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        :disabled="!canEdit && !canAdjustBuildingPricing"
+                        class="field"
+                        :aria-label="`Floor ${floorValue.floor} unit value per square meter`"
+                        @input="setFloorUnitValue(item, floorValue.floor, ($event.target as HTMLInputElement).value)"
+                        @blur="persistBuildingPricing(item)"
+                      />
+                    </div>
+                    <p class="text-xs text-gray-600">
+                      Combined floor area: {{ Number(item.area_sqm || 0).toLocaleString() }} sq.m
+                    </p>
+                  </div>
+                </template>
+
+                <!-- Standard Land Inputs -->
+                <template v-else-if="item.item_type === 'Land'">
+                  <label class="text-sm">
+                    <span class="lbl">Classification</span>
+                    <select v-model="item.classification" :disabled="!canEdit" class="field" @change="lookupSmv(item)">
+                      <option v-if="!landClassifications.includes(item.classification)" :value="item.classification">
+                        {{ item.classification }} (existing)
+                      </option>
+                      <option v-for="c in landClassifications" :key="c">{{ c }}</option>
+                    </select>
+                  </label>
+                  <label class="text-sm">
+                    <span class="lbl">Sub-classification</span>
+                    <select
+                      :value="item.details?.sub_classification ?? ''"
+                      :disabled="!canEdit"
+                      class="field"
+                      @change="setLandSubClassification(item, ($event.target as HTMLSelectElement).value)"
+                    >
+                      <option value="">Select sub-classification</option>
+                      <option
+                        v-if="item.details?.sub_classification && !landSubClassifications.includes(String(item.details.sub_classification))"
+                        :value="item.details.sub_classification"
+                      >
+                        {{ item.details.sub_classification }} (existing)
+                      </option>
+                      <option v-for="option in landSubClassifications" :key="option">{{ option }}</option>
+                    </select>
+                  </label>
+                  <label class="text-sm">
+                    <span class="lbl">Actual Use</span>
+                    <select v-model="item.actual_use" :disabled="!canEdit" class="field" @change="onActualUseChange(item)">
+                      <option v-if="!actualUseOptions.includes(item.actual_use)" :value="item.actual_use">
+                        {{ item.actual_use }} (existing)
+                      </option>
+                      <option v-for="use in actualUseOptions" :key="use">{{ use }}</option>
+                    </select>
+                  </label>
+                  <label class="text-sm">
+                    <span class="lbl">Area (sq.m)</span>
                     <input v-model.number="item.area_sqm" type="number" min="0" step="0.01" :disabled="!canEdit" class="field" />
                   </label>
                 </template>
 
                 <!-- Unit Value Input -->
-                <label class="text-sm">
+                <label v-if="item.item_type !== 'Building'" class="text-sm">
                   <span class="lbl">
-                    Unit Value (₱{{ item.item_type === 'Plants/Trees' ? '/tree' : item.item_type === 'Machinery' ? '/unit' : '/sq.m' }})
+                    Unit Value (₱{{ item.item_type === 'Plants/Trees' ? '/tree' : '/sq.m' }})
                   </span>
                   <div class="relative">
                     <input
@@ -278,17 +421,24 @@
                       type="number"
                       min="0"
                       step="0.01"
-                      :disabled="!canEdit"
+                      :disabled="item.item_type === 'Plants/Trees' ? !canEditPlantUnitValue : !canEdit"
                       class="field font-semibold"
+                      @input="item.item_type === 'Plants/Trees' && onPlantUnitValueChange(item)"
                     />
                     <span
-                      v-if="item.item_type === 'Plants/Trees'"
+                      v-if="item.item_type === 'Plants/Trees' && item.details?.plant_kind !== 'Other'"
                       class="absolute right-2 top-2 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
                       title="Automatic Schedule Price"
                     >
-                      Auto
+                      {{ item.details?.manual_unit_value ? 'Manual' : 'Auto' }}
                     </span>
                   </div>
+                  <p
+                    v-if="item.item_type === 'Plants/Trees' && item.details?.plant_kind === 'Other'"
+                    class="text-xs text-gray-500 mt-1"
+                  >
+                    Enter a custom unit value as an administrator.
+                  </p>
                 </label>
 
                 <!-- Adjustment Factor / Depreciation -->
@@ -296,7 +446,7 @@
                   <span class="lbl">Adjustment (%)</span>
                   <input v-model.number="item.adjustment_factor_pct" type="number" step="0.1" :disabled="!canEdit" class="field" />
                 </label>
-                <label v-else class="text-sm">
+                <label v-else-if="item.item_type !== 'Building'" class="text-sm">
                   <span class="lbl">Depreciation (%)</span>
                   <input
                     :value="item.details?.depreciation_pct ?? 0"
@@ -309,36 +459,51 @@
                     @input="setDepreciation(item, ($event.target as HTMLInputElement).value)"
                   />
                 </label>
+                <label v-if="item.item_type === 'Building' && !hasFloorValuations(item)" class="text-sm">
+                  <span class="lbl">Unit Value (₱/sq.m)</span>
+                  <input
+                    v-model.number="item.unit_value"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    :disabled="!canAdjustBuildingPricing"
+                    class="field font-semibold"
+                    @input="markBuildingUnitValueManual(item)"
+                    @blur="persistBuildingPricing(item)"
+                  />
+                </label>
+                <label v-if="item.item_type === 'Building'" class="text-sm">
+                  <span class="lbl">Depreciation (%)</span>
+                  <input
+                    :value="item.details?.depreciation_pct ?? 0"
+                    type="number"
+                    min="0"
+                    max="80"
+                    step="0.1"
+                    :disabled="!canAdjustBuildingPricing"
+                    class="field"
+                    @input="setBuildingDepreciation(item, ($event.target as HTMLInputElement).value)"
+                    @blur="persistBuildingPricing(item)"
+                  />
+                  <p class="mt-1 text-xs text-gray-500">
+                    Suggested by age: {{ buildingScheduleRate(item)?.annual_depreciation_pct ?? 0 }}% per year, capped at 80%.
+                  </p>
+                </label>
+                <p v-if="item.item_type === 'Building' && buildingPricingError" class="col-span-full text-xs text-red-600">
+                  {{ buildingPricingError }}
+                </p>
 
                 <!-- Assessment Level -->
                 <label class="text-sm">
-                  <span class="lbl">Assessment Level (%)</span>
+                  <span class="lbl">Assessment Level (%) · based on Actual Use</span>
                   <input
-                    v-model.number="item.assessment_level_pct"
+                    :value="calc[i]?.assessment_level_pct ?? item.assessment_level_pct ?? 0"
                     type="number"
-                    min="0"
-                    max="100"
-                    step="0.1"
-                    :disabled="!canEdit"
-                    class="field"
-                    placeholder="Auto (40% Agri)"
+                    readonly
+                    class="field bg-gray-50"
                   />
                 </label>
 
-                <!-- Stage / Age Bracket Badge for Plants & Trees -->
-                <div v-if="item.item_type === 'Plants/Trees'" class="col-span-2 text-xs flex items-center gap-2 bg-emerald-50/60 p-2 rounded-lg border border-emerald-100">
-                  <span class="font-bold text-emerald-800">Growth Stage:</span>
-                  <span class="text-emerald-900 font-medium">
-                    {{ item.details?.stage ?? 'Productive Stage' }}
-                  </span>
-                  <span v-if="item.details?.is_bearing" class="px-1.5 py-0.2 rounded bg-emerald-200 text-emerald-800 font-bold text-[10px]">
-                    Bearing
-                  </span>
-                  <span v-else class="px-1.5 py-0.2 rounded bg-gray-200 text-gray-700 text-[10px]">
-                    Non-bearing
-                  </span>
-                  <span class="text-gray-400">· Schedule Base: ₱{{ item.details?.standard_unit_value ?? item.unit_value }}/tree</span>
-                </div>
               </div>
 
               <!-- Computed Single Item Totals -->
@@ -357,15 +522,18 @@
             </div>
 
             <!-- Add Item Buttons -->
-            <div v-if="canEdit" class="flex flex-wrap gap-2 pt-2">
+            <div class="flex flex-wrap gap-2 pt-2">
               <button
+                v-if="canEdit || canAdjustLandPrice"
                 type="button"
-                class="px-4 py-2 text-xs font-semibold border border-dashed border-primary-600 text-primary-700 rounded-lg hover:bg-primary-50 transition"
-                @click="addItem('Land')"
+                class="px-4 py-2 text-xs font-semibold border border-dashed border-primary-600 text-primary-700 rounded-lg hover:bg-primary-50 transition disabled:opacity-50"
+                :disabled="!landItems.length"
+                @click="openPriceValue"
               >
-                + Add Land
+                + Price Value
               </button>
               <button
+                v-if="canEdit"
                 type="button"
                 class="px-4 py-2 text-xs font-semibold border border-dashed border-purple-600 text-purple-700 rounded-lg hover:bg-purple-50 transition"
                 @click="addItem('Building')"
@@ -373,13 +541,7 @@
                 + Add Building
               </button>
               <button
-                type="button"
-                class="px-4 py-2 text-xs font-semibold border border-dashed border-orange-600 text-orange-700 rounded-lg hover:bg-orange-50 transition"
-                @click="addItem('Machinery')"
-              >
-                + Add Machinery
-              </button>
-              <button
+                v-if="canEdit"
                 type="button"
                 class="px-4 py-2 text-xs font-semibold border border-dashed border-emerald-600 text-emerald-700 rounded-lg hover:bg-emerald-50 transition flex items-center gap-1.5"
                 @click="addItem('Plants/Trees')"
@@ -387,7 +549,7 @@
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
                 </svg>
-                + Add Plants &amp; Trees (Auto Price by Age)
+                + Add Plants &amp; Trees
               </button>
             </div>
           </div>
@@ -400,9 +562,9 @@
           <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
 
           <!-- Clerk action buttons -->
-          <div v-if="canEdit" class="flex flex-wrap gap-3 pt-2">
+          <div v-if="canSave" class="flex flex-wrap gap-3 pt-2">
             <button type="button" class="btn-secondary" :disabled="busy" @click="save">Save Draft</button>
-            <button type="button" class="btn-primary" :disabled="busy || !form.items.length" @click="saveAndSubmit">
+            <button v-if="canEdit" type="button" class="btn-primary" :disabled="busy || !form.items.length" @click="saveAndSubmit">
               Save &amp; Submit for Review
             </button>
           </div>
@@ -450,16 +612,6 @@
                     <td class="p-3 text-right text-gray-600">{{ peso(valuationSummary.breakdown.building.base_mv) }}</td>
                     <td class="p-3 text-right font-semibold text-gray-900">{{ peso(valuationSummary.breakdown.building.market_value) }}</td>
                     <td class="p-3 text-right font-bold text-emerald-700">{{ peso(valuationSummary.breakdown.building.assessed_value) }}</td>
-                  </tr>
-
-                  <tr v-if="valuationSummary?.breakdown.machinery.count" class="hover:bg-gray-50">
-                    <td class="p-3 font-semibold text-gray-800">
-                      Machinery &amp; Equipment ({{ valuationSummary.breakdown.machinery.count }})
-                    </td>
-                    <td class="p-3 text-gray-600">{{ valuationSummary.breakdown.machinery.units }} units</td>
-                    <td class="p-3 text-right text-gray-600">{{ peso(valuationSummary.breakdown.machinery.base_mv) }}</td>
-                    <td class="p-3 text-right font-semibold text-gray-900">{{ peso(valuationSummary.breakdown.machinery.market_value) }}</td>
-                    <td class="p-3 text-right font-bold text-emerald-700">{{ peso(valuationSummary.breakdown.machinery.assessed_value) }}</td>
                   </tr>
 
                   <tr v-if="valuationSummary?.breakdown.plants_trees.count" class="hover:bg-gray-50 bg-emerald-50/20">
@@ -542,65 +694,6 @@
             </div>
           </div>
 
-          <!-- Multi-Year Tax Escalation Projections (Annually) -->
-          <div class="rounded-xl border border-amber-200 bg-white p-5 shadow-sm space-y-4">
-            <div class="flex items-center justify-between">
-              <div>
-                <h4 class="text-base font-bold text-gray-900 flex items-center gap-2">
-                  <svg class="w-5 h-5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-                  </svg>
-                  Multi-Year Tax Escalation Projections (5-Year Annual Forecast)
-                </h4>
-                <p class="text-xs text-gray-500 mt-0.5">
-                  Projected revenue based on {{ form.annual_tax_increase_enabled ? form.annual_tax_increase_pct + '% annual increase' : 'standard rate without escalation' }}.
-                </p>
-              </div>
-              <span
-                :class="[
-                  'px-2.5 py-1 text-xs rounded-full font-bold',
-                  form.annual_tax_increase_enabled ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-600',
-                ]"
-              >
-                {{ form.annual_tax_increase_enabled ? 'Escalation Active (' + form.annual_tax_increase_pct + '%)' : 'Flat / No Escalation' }}
-              </span>
-            </div>
-
-            <div class="overflow-x-auto">
-              <table class="w-full text-left text-xs border-collapse">
-                <thead class="bg-amber-50 text-amber-900 uppercase font-semibold border-b border-amber-200">
-                  <tr>
-                    <th class="p-2.5">Tax Year</th>
-                    <th class="p-2.5 text-right">Escalation</th>
-                    <th class="p-2.5 text-right">Market Value</th>
-                    <th class="p-2.5 text-right">Assessed Value</th>
-                    <th class="p-2.5 text-right">Basic RPT</th>
-                    <th class="p-2.5 text-right">SEF (1%)</th>
-                    <th class="p-2.5 text-right">Total Annual Tax</th>
-                    <th class="p-2.5 text-right">Annual Increase</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-gray-100">
-                  <tr
-                    v-for="proj in yearlyProjections"
-                    :key="proj.year"
-                    class="hover:bg-amber-50/40 transition"
-                  >
-                    <td class="p-2.5 font-bold text-gray-900">{{ proj.year }}</td>
-                    <td class="p-2.5 text-right text-gray-600">{{ proj.escalation_pct > 0 ? '+' + proj.escalation_pct + '%' : 'Base' }}</td>
-                    <td class="p-2.5 text-right text-gray-800">{{ peso(proj.market_value) }}</td>
-                    <td class="p-2.5 text-right font-semibold text-emerald-700">{{ peso(proj.assessed_value) }}</td>
-                    <td class="p-2.5 text-right text-gray-600">{{ peso(proj.basic_tax) }}</td>
-                    <td class="p-2.5 text-right text-gray-600">{{ peso(proj.sef_tax) }}</td>
-                    <td class="p-2.5 text-right font-bold text-gray-900">{{ peso(proj.total_annual_tax) }}</td>
-                    <td class="p-2.5 text-right text-amber-700 font-semibold">
-                      {{ proj.annual_increase_amount > 0 ? '+' + peso(proj.annual_increase_amount) : '—' }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
         </div>
 
         <!-- TAB 3: PICTURES IMAGE OF THE LAND -->
@@ -693,6 +786,109 @@
             </li>
           </ol>
         </div>
+
+        <div
+          v-if="showPriceValueModal"
+          class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="price-value-title"
+        >
+          <div class="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl">
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <h3 id="price-value-title" class="text-lg font-bold text-gray-900">Adjust Land Price Value</h3>
+                <p class="mt-1 text-xs text-gray-600">
+                  Check each factor supported by parcel evidence. The suggested rates are provisional starting values;
+                  use the adopted local Schedule of Market Values (SMV) where it specifies different rates.
+                </p>
+              </div>
+              <button type="button" class="text-gray-500 hover:text-gray-800" aria-label="Close" @click="showPriceValueModal = false">
+                Close
+              </button>
+            </div>
+
+            <label class="mt-4 block text-sm">
+              <span class="lbl">Land parcel</span>
+              <select v-model.number="priceValueItemIndex" class="field" @change="loadPriceModifiers">
+                <option v-for="index in landItemIndexes" :key="index" :value="index">Land #{{ index + 1 }}</option>
+              </select>
+            </label>
+
+            <div class="mt-4 space-y-4">
+              <section
+                v-for="group in priceModifierGroups"
+                :key="group.label"
+                class="rounded-lg border border-gray-200 p-3"
+              >
+                <h4 class="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">{{ group.label }}</h4>
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label
+                    v-for="field in group.fields"
+                    :key="field.key"
+                    class="flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 p-3 transition hover:border-primary-300 hover:bg-primary-50/40"
+                    :class="{ 'border-primary-400 bg-primary-50': priceModifierDraft[field.key] !== 0 }"
+                  >
+                    <input
+                      type="checkbox"
+                      class="mt-0.5 h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                      :checked="priceModifierDraft[field.key] !== 0"
+                      :disabled="busy"
+                      @change="setPriceFactor(field, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span class="min-w-0 text-sm">
+                      <span class="block font-semibold text-gray-800">{{ field.label }}</span>
+                      <span
+                        class="mt-0.5 block text-xs font-semibold"
+                        :class="(priceModifierDraft[field.key] || field.percent) > 0 ? 'text-emerald-700' : 'text-red-700'"
+                      >
+                        {{ (priceModifierDraft[field.key] || field.percent) > 0 ? '+' : '' }}
+                        {{ priceModifierDraft[field.key] || field.percent }}%
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </section>
+
+              <label
+                v-if="priceModifierDraft.manual_adjustment !== 0"
+                class="flex cursor-pointer items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  class="mt-0.5 h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                  :checked="priceModifierDraft.manual_adjustment !== 0"
+                  :disabled="busy"
+                  @change="priceModifierDraft.manual_adjustment = ($event.target as HTMLInputElement).checked ? priceModifierDraft.manual_adjustment : 0"
+                />
+                <span>
+                  <span class="block font-semibold text-gray-800">Keep previously saved manual adjustment</span>
+                  <span class="block text-xs text-gray-600">
+                    {{ priceModifierDraft.manual_adjustment > 0 ? '+' : '' }}{{ priceModifierDraft.manual_adjustment }}% ·
+                    uncheck to remove it
+                  </span>
+                </span>
+              </label>
+            </div>
+            <div class="mt-4 rounded-lg bg-gray-50 p-3 text-sm text-gray-700">
+              <p>Combined adjustment: <strong>{{ combinedPriceAdjustment }}%</strong></p>
+              <p class="mt-1">Base market value: <strong>{{ peso(priceValueBase) }}</strong></p>
+              <p class="mt-1 text-base">Adjusted market value: <strong>{{ peso(priceValuePreview) }}</strong></p>
+            </div>
+            <p v-if="priceValueError" class="mt-2 text-sm text-red-600">{{ priceValueError }}</p>
+            <div class="mt-5 flex justify-end gap-2">
+              <button type="button" class="btn-secondary" :disabled="busy" @click="showPriceValueModal = false">Cancel</button>
+              <button
+                type="button"
+                class="btn-primary"
+                :disabled="busy || form.items[priceValueItemIndex]?.item_type !== 'Land' || combinedPriceAdjustment < -100"
+                @click="applyPriceValue"
+              >
+                Apply Adjustment
+              </button>
+            </div>
+          </div>
+        </div>
       </template>
     </template>
   </div>
@@ -700,26 +896,31 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { actualUseOptions, buildingStructuralTypes, landClassifications, landSubClassifications, plantBearingStatuses } from '@/constants/assessment'
 import {
   approveAssessmentApi,
   authorizeAssessmentApi,
   calculateAssessmentApi,
   fetchAssessmentApi,
-  fetchPlantsScheduleApi,
+  fetchBuildingScheduleApi,
+  fetchModifierScheduleApi,
   fetchSmvApi,
   lookupPlantPriceApi,
   rejectAssessmentApi,
   returnAssessmentApi,
+  saveLandPriceModifiersApi,
+  saveBuildingPricingApi,
   saveAssessmentApi,
   submitAssessmentApi,
-  type AnnualTaxIncrease,
   type Assessment,
   type AssessmentItem,
   type AssessmentItemInput,
+  type BuildingFloorValuation,
+  type BuildingScheduleEntry,
   type ItemType,
+  type ModifierScheduleEntry,
   type TaxSummary,
   type ValuationSummary,
-  type YearlyProjection,
 } from '@/services/assessmentsApi'
 import { parseApiError } from '@/services/apiError'
 import LandPhotosGallery from '@/components/assessment/LandPhotosGallery.vue'
@@ -727,12 +928,15 @@ import ReassessmentModal from '@/components/assessment/ReassessmentModal.vue'
 
 interface Props {
   applicationId: string
-  role: 'clerk' | 'assessor'
+  role: 'clerk' | 'assessor' | 'admin'
   barangay?: string
   defaultPin?: string
   defaultArp?: string
   defaultClassification?: string
   defaultArea?: number
+  defaultBuildingType?: string
+  defaultBuildingArea?: number
+  defaultBuildingStoreys?: number
   taxExempt?: boolean
   exemptionNotes?: string | null
 }
@@ -743,39 +947,81 @@ const props = withDefaults(defineProps<Props>(), {
   defaultArp: '',
   defaultClassification: 'Residential',
   defaultArea: 0,
+  defaultBuildingType: '',
+  defaultBuildingArea: 0,
+  defaultBuildingStoreys: 1,
   taxExempt: false,
   exemptionNotes: null,
 })
 
 const emit = defineEmits<{ (e: 'changed'): void }>()
 
-const classes = ['Residential', 'Commercial', 'Agricultural', 'Industrial', 'Special']
 const plantSpeciesList = [
   'Coconut',
   'Mango',
   'Banana',
-  'Coffee',
+  'Abaca',
   'Cacao',
-  'Rubber',
-  'Citrus',
-  'Timber / Mahogany',
+  'Coffee',
+  'Pili',
+  'Calamansi',
+  'Papaya',
+  'Pineapple',
+  'Jackfruit',
+  'Lanzones',
+  'Rambutan',
+  'Guava',
+  'Santol',
+  'Guyabano',
+  'Narra',
+  'Mahogany',
+  'Gmelina',
   'Bamboo',
-  'Fruit Trees (Other)',
+  'Rubber',
+]
+const plantAgeBrackets = [
+  '10-20 years',
+  '20-30 years',
+  '30-40 years',
+  '40-50 years',
+  '50-60 years',
+  '60-70 years',
+  '70-80 years',
+  '80-90 years',
+  '90-100 years',
+  '100 years+',
 ]
 
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
 const assessment = ref<Assessment | null>(null)
+const buildingSchedule = ref<BuildingScheduleEntry[]>([])
+const buildingPricingError = ref('')
+const currentYear = new Date().getFullYear()
 const decisionText = ref('')
 const confirmAuthorize = ref(false)
 const calc = ref<AssessmentItem[]>([])
 const totals = reactive({ mv: 0, av: 0 })
 const valuationSummary = ref<ValuationSummary | null>(null)
 const taxSummary = ref<TaxSummary | null>(null)
-const annualTaxIncrease = ref<AnnualTaxIncrease | null>(null)
 
 const activePanelTab = ref<'items' | 'summary' | 'photos' | 'reassessment'>('items')
+const showPriceValueModal = ref(false)
+const priceValueItemIndex = ref(0)
+const priceValueError = ref('')
+type PriceModifierKey = string
+interface PriceModifierField {
+  key: PriceModifierKey
+  label: string
+  percent: number
+  min: number
+  max: number
+  group: string
+}
+const priceModifierGroups = ref<Array<{ label: string; fields: PriceModifierField[] }>>([])
+const priceModifierFields = computed(() => priceModifierGroups.value.flatMap((group) => group.fields))
+const priceModifierDraft = reactive<Record<PriceModifierKey, number>>({ manual_adjustment: 0 })
 
 const panelTabs = computed(() => [
   { id: 'items' as const, label: 'Appraisal & Items', badge: `${form.items.length}` },
@@ -784,6 +1030,24 @@ const panelTabs = computed(() => [
   { id: 'reassessment' as const, label: 'Reassessment (Price Changes)', badge: assessment.value?.reassessments?.length ? `${assessment.value.reassessments.length}` : undefined },
 ])
 
+const groupModifierSchedule = (schedule: ModifierScheduleEntry[]) => {
+  const grouped = new Map<string, PriceModifierField[]>()
+  for (const modifier of schedule) {
+    if (modifier.key === 'manual_adjustment') continue
+    const fields = grouped.get(modifier.group) ?? []
+    fields.push({
+      key: modifier.key,
+      label: modifier.label,
+      percent: modifier.percent,
+      min: modifier.min,
+      max: modifier.max,
+      group: modifier.group,
+    })
+    grouped.set(modifier.group, fields)
+  }
+  priceModifierGroups.value = Array.from(grouped, ([label, fields]) => ({ label, fields }))
+}
+
 const form = reactive({
   pin: '',
   arp_number: '',
@@ -791,8 +1055,6 @@ const form = reactive({
   exemption_reason: '',
   effective_year: new Date().getFullYear(),
   effective_quarter: 1,
-  annual_tax_increase_pct: 3.0,
-  annual_tax_increase_enabled: false,
   remarks: '',
   items: [] as AssessmentItemInput[],
 })
@@ -802,6 +1064,134 @@ const canEdit = computed(
     props.role === 'clerk' &&
     (!assessment.value || ['Draft', 'Returned'].includes(assessment.value.status)),
 )
+const canEditPlantUnitValue = computed(
+  () =>
+    props.role === 'admin' &&
+    assessment.value &&
+    ['Draft', 'Returned'].includes(assessment.value.status),
+)
+const canSave = computed(() => canEdit.value || canEditPlantUnitValue.value)
+const canAdjustLandPrice = computed(
+  () => ['assessor', 'admin'].includes(props.role) && assessment.value?.status === 'UnderReview',
+)
+const canAdjustBuildingPricing = computed(() => canAdjustLandPrice.value)
+const landItems = computed(() => form.items.filter((item) => item.item_type === 'Land'))
+const landItemIndexes = computed(() =>
+  form.items.flatMap((item, index) => (item.item_type === 'Land' ? [index] : [])),
+)
+const combinedPriceAdjustment = computed(() =>
+  priceModifierFields.value.reduce((total, { key }) => total + (Number(priceModifierDraft[key]) || 0), 0)
+    + (Number(priceModifierDraft.manual_adjustment) || 0),
+)
+const priceValueBase = computed(() => {
+  const item = form.items[priceValueItemIndex.value]
+  return calc.value[priceValueItemIndex.value]?.base_market_value
+    ?? Number(item?.area_sqm ?? 0) * Number(item?.unit_value ?? 0)
+})
+const priceValuePreview = computed(() =>
+  Math.max(0, priceValueBase.value * (1 + combinedPriceAdjustment.value / 100)),
+)
+
+const loadPriceModifiers = () => {
+  const item = form.items[priceValueItemIndex.value]
+  const saved = (item?.details?.price_modifiers ?? {}) as Partial<Record<PriceModifierKey, number>>
+  const knownTotal = priceModifierFields.value
+    .reduce((total, { key }) => total + (Number(saved[key]) || 0), 0)
+  for (const key of Object.keys(priceModifierDraft)) {
+    if (key !== 'manual_adjustment') delete priceModifierDraft[key]
+  }
+  for (const { key } of priceModifierFields.value) {
+    priceModifierDraft[key] = Number(saved[key]) || 0
+  }
+  priceModifierDraft.manual_adjustment = Number(
+    saved.manual_adjustment ?? (Number(item?.adjustment_factor_pct ?? 0) - knownTotal),
+  )
+}
+
+const setPriceFactor = (field: PriceModifierField, selected: boolean) => {
+  priceModifierDraft[field.key] = selected ? field.percent : 0
+  priceValueError.value = ''
+}
+
+const openPriceValue = () => {
+  const firstLandIndex = landItemIndexes.value[0]
+  if (firstLandIndex === undefined) return
+  priceValueItemIndex.value = firstLandIndex
+  priceValueError.value = ''
+  loadPriceModifiers()
+  showPriceValueModal.value = true
+}
+
+const applyPriceValue = async () => {
+  const item = form.items[priceValueItemIndex.value]
+  if (!item || item.item_type !== 'Land') return
+  if (combinedPriceAdjustment.value < -100) {
+    priceValueError.value = 'Combined discounts cannot reduce the market value below zero.'
+    return
+  }
+  for (const field of priceModifierFields.value) {
+    const value = Number(priceModifierDraft[field.key]) || 0
+    if (value < field.min || value > field.max) {
+      priceValueError.value = `${field.label} must be between ${field.min}% and ${field.max}%.`
+      return
+    }
+  }
+
+  const modifiers: Record<string, number> = Object.fromEntries(
+    priceModifierFields.value.map(({ key }) => [key, Number(priceModifierDraft[key]) || 0]),
+  )
+  modifiers.manual_adjustment = Number(priceModifierDraft.manual_adjustment) || 0
+  priceValueError.value = ''
+
+  if (canAdjustLandPrice.value && !canEdit.value) {
+    const itemId = item.id
+    if (!itemId) {
+      priceValueError.value = 'This land item is missing its record identifier. Reload the assessment and try again.'
+      return
+    }
+    busy.value = true
+    try {
+      await saveLandPriceModifiersApi(props.applicationId, [{ id: itemId, price_modifiers: modifiers }])
+      emit('changed')
+      await load()
+      showPriceValueModal.value = false
+    } catch (e) {
+      priceValueError.value = parseApiError(e).message
+    } finally {
+      busy.value = false
+    }
+  } else {
+    item.adjustment_factor_pct = combinedPriceAdjustment.value
+    item.details = { ...(item.details ?? {}), price_modifiers: modifiers }
+    await recalc()
+    showPriceValueModal.value = false
+  }
+}
+
+const displayedPlantSpecies = (item: AssessmentItemInput) =>
+  item.details?.plant_kind === 'Other'
+    ? String(item.details.custom_plant_kind || 'Other')
+    : String(item.details?.plant_kind ?? 'Plant')
+
+const ageBracketForYears = (age: number) => {
+  const decade = Math.floor(age / 10) * 10
+  if (decade >= 100) return '100 years+'
+  const min = Math.max(10, decade)
+  return `${min}-${min + 10} years`
+}
+
+const displayedPlantAgeBracket = (item: AssessmentItemInput) => {
+  const savedBracket = String(item.details?.age_bracket ?? '')
+  return plantAgeBrackets.includes(savedBracket)
+    ? savedBracket
+    : ageBracketForYears(Number(item.details?.age_years) || 10)
+}
+
+const ageForBracket = (bracket: string) => {
+  if (bracket === '100 years+') return 100
+  const [min, max] = bracket.replace(' years', '').split('-').map(Number)
+  return (min + max) / 2
+}
 
 const statusLabel = computed(() =>
   assessment.value ? assessment.value.status.replace(/([a-z])([A-Z])/g, '$1 $2') : 'Not started',
@@ -824,22 +1214,45 @@ const peso = (v: number | string | undefined | null) =>
   new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(v ?? 0))
 
 const blankItem = (type: ItemType): AssessmentItemInput => {
+  if (type === 'Building') {
+    const structuralType = normalizeBuildingType(props.defaultBuildingType || buildingStructuralTypes[0])
+    const schedule = buildingScheduleRateForType(structuralType)
+    return {
+      item_type: 'Building',
+      classification: props.defaultClassification,
+      actual_use: actualUseOptions.includes(props.defaultClassification)
+        ? props.defaultClassification
+        : 'Residential',
+      area_sqm: Number(props.defaultBuildingArea) || 0,
+      unit_value: schedule?.unit_value ?? 0,
+      adjustment_factor_pct: 0,
+      details: {
+        structural_type: structuralType,
+        number_of_storeys: Math.max(1, Number(props.defaultBuildingStoreys) || 1),
+        year_built: 0,
+        age_years: 0,
+        depreciation_pct: 0,
+        manual_unit_value: false,
+        manual_depreciation: false,
+      },
+    }
+  }
+
   if (type === 'Plants/Trees') {
     return {
       item_type: 'Plants/Trees',
       classification: 'Agricultural',
       actual_use: 'Agricultural',
       area_sqm: 50,
-      unit_value: 850,
+      unit_value: 0,
       adjustment_factor_pct: 0,
       assessment_level_pct: 40,
       details: {
         plant_kind: 'Coconut',
-        age_years: 10,
+        age_years: 15,
+        age_bracket: '10-20 years',
+        bearing_status: 'Bearing',
         quantity_trees: 50,
-        stage: 'Productive / Peak Bearing',
-        age_bracket: '7-30 yrs',
-        is_bearing: true,
       },
     }
   }
@@ -847,11 +1260,13 @@ const blankItem = (type: ItemType): AssessmentItemInput => {
   return {
     item_type: type,
     classification: props.defaultClassification,
-    actual_use: props.defaultClassification,
+    actual_use: actualUseOptions.includes(props.defaultClassification)
+      ? props.defaultClassification
+      : 'Residential',
     area_sqm: type === 'Land' ? props.defaultArea : 0,
     unit_value: 0,
     adjustment_factor_pct: 0,
-    details: type === 'Land' ? {} : { depreciation_pct: 0 },
+    details: {},
   }
 }
 
@@ -867,37 +1282,196 @@ const addItem = async (type: ItemType) => {
 
 const removeItem = (i: number) => form.items.splice(i, 1)
 
-const onTypeChange = async (item: AssessmentItemInput) => {
-  if (item.item_type === 'Plants/Trees') {
-    item.classification = 'Agricultural'
-    item.actual_use = 'Agricultural'
-    item.assessment_level_pct = 40
-    item.details = {
-      plant_kind: 'Coconut',
-      age_years: 8,
-      quantity_trees: item.area_sqm > 0 ? item.area_sqm : 50,
-    }
-    await autoPricePlant(item)
-  } else if (item.item_type === 'Land') {
-    item.details = {}
-    lookupSmv(item)
-  } else {
-    item.details = { depreciation_pct: 0 }
-  }
-}
-
 const setDepreciation = (item: AssessmentItemInput, value: string) => {
   item.details = { ...(item.details ?? {}), depreciation_pct: Number(value) || 0 }
 }
 
+const normalizeBuildingType = (type: string) => {
+  const aliases: Record<string, string> = {
+    Concrete: buildingStructuralTypes[0],
+    Steel: buildingStructuralTypes[0],
+    'Semi-Concrete': buildingStructuralTypes[1],
+    Wood: buildingStructuralTypes[2],
+    Mixed: buildingStructuralTypes[1],
+  }
+  return aliases[type] ?? type
+}
+
+const buildingScheduleRateForType = (type: string) =>
+  buildingSchedule.value.find((entry) => entry.structural_type === normalizeBuildingType(type))
+
+const buildingScheduleRate = (item: AssessmentItemInput) =>
+  buildingScheduleRateForType(item.details?.structural_type ?? '')
+
+const buildingSummary = (item: AssessmentItemInput) => {
+  const type = (item.details?.structural_type ?? '').replace(/^Type [IVX]+ - /, '') || 'Select structural type'
+  return `${type} · ${Number(item.area_sqm) || 0} sq.m`
+}
+
+const buildingAge = (item: AssessmentItemInput) => {
+  const yearBuilt = Number(item.details?.year_built) || 0
+  return yearBuilt ? Math.max(0, currentYear - yearBuilt) : 0
+}
+
+const updateBuildingDepreciationSuggestion = (item: AssessmentItemInput) => {
+  const schedule = buildingScheduleRate(item)
+  const ageYears = buildingAge(item)
+  const depreciation = Math.min(
+    ageYears * (schedule?.annual_depreciation_pct ?? 0),
+    schedule?.maximum_depreciation_pct ?? 80,
+  )
+  item.details = {
+    ...(item.details ?? {}),
+    age_years: ageYears,
+    depreciation_pct: depreciation,
+    manual_depreciation: false,
+  }
+}
+
+const setBuildingStoreys = (item: AssessmentItemInput, value: string) => {
+  item.details = { ...(item.details ?? {}), number_of_storeys: Number(value) || 0 }
+  if (hasFloorValuations(item)) syncBuildingFloorRows(item)
+}
+
+const setBuildingYear = (item: AssessmentItemInput, value: string) => {
+  item.details = { ...(item.details ?? {}), year_built: Number(value) || 0 }
+  updateBuildingDepreciationSuggestion(item)
+}
+
+const markBuildingUnitValueManual = (item: AssessmentItemInput) => {
+  item.details = { ...(item.details ?? {}), manual_unit_value: true }
+  buildingPricingError.value = ''
+}
+
+const setBuildingDepreciation = (item: AssessmentItemInput, value: string) => {
+  item.details = {
+    ...(item.details ?? {}),
+    depreciation_pct: Math.min(80, Math.max(0, Number(value) || 0)),
+    manual_depreciation: true,
+  }
+  buildingPricingError.value = ''
+}
+
+const hasFloorValuations = (item: AssessmentItemInput) =>
+  Boolean(item.details?.floor_valuations?.length)
+
+const syncBuildingFloorRows = (item: AssessmentItemInput) => {
+  const existing = item.details?.floor_valuations ?? []
+  const numberOfStoreys = Math.max(1, Number(item.details?.number_of_storeys) || 1)
+  const defaultUnitValue = buildingScheduleRate(item)?.unit_value ?? (Number(item.unit_value) || 0)
+  const floorValuations: BuildingFloorValuation[] = Array.from(
+    { length: numberOfStoreys },
+    (_, index) => existing.find((floor) => floor.floor === index + 1) ?? {
+      floor: index + 1,
+      area_sqm: 0,
+      unit_value: defaultUnitValue,
+    },
+  )
+  item.details = { ...(item.details ?? {}), floor_valuations: floorValuations }
+  updateBuildingFloorTotals(item)
+}
+
+const updateBuildingFloorTotals = (item: AssessmentItemInput) => {
+  const floorValuations = item.details?.floor_valuations ?? []
+  const totalArea = floorValuations.reduce((total, floor) => total + (Number(floor.area_sqm) || 0), 0)
+  const totalBaseMarketValue = floorValuations.reduce(
+    (total, floor) => total + (Number(floor.area_sqm) || 0) * (Number(floor.unit_value) || 0),
+    0,
+  )
+  item.area_sqm = Number(totalArea.toFixed(2))
+  if (totalArea > 0) item.unit_value = Number((totalBaseMarketValue / totalArea).toFixed(2))
+}
+
+const toggleFloorValuations = (item: AssessmentItemInput, enabled: boolean) => {
+  if (enabled) {
+    syncBuildingFloorRows(item)
+  } else {
+    const details = { ...(item.details ?? {}) }
+    delete details.floor_valuations
+    item.details = details
+    item.unit_value = buildingScheduleRate(item)?.unit_value ?? (Number(item.unit_value) || 0)
+  }
+  buildingPricingError.value = ''
+}
+
+const setFloorArea = (item: AssessmentItemInput, floorNumber: number, value: string) => {
+  const floorValuations = item.details?.floor_valuations ?? []
+  item.details = {
+    ...(item.details ?? {}),
+    floor_valuations: floorValuations.map((floor) =>
+      floor.floor === floorNumber ? { ...floor, area_sqm: Number(value) || 0 } : floor,
+    ),
+  }
+  updateBuildingFloorTotals(item)
+  buildingPricingError.value = ''
+}
+
+const setFloorUnitValue = (item: AssessmentItemInput, floorNumber: number, value: string) => {
+  const floorValuations = item.details?.floor_valuations ?? []
+  item.details = {
+    ...(item.details ?? {}),
+    floor_valuations: floorValuations.map((floor) =>
+      floor.floor === floorNumber ? { ...floor, unit_value: Number(value) || 0 } : floor,
+    ),
+  }
+  updateBuildingFloorTotals(item)
+  buildingPricingError.value = ''
+}
+
+const persistBuildingPricing = async (item: AssessmentItemInput) => {
+  if (!canAdjustBuildingPricing.value || !item.id) return
+  buildingPricingError.value = ''
+  try {
+    assessment.value = await saveBuildingPricingApi(props.applicationId, [{
+      id: item.id,
+      area_sqm: Number(item.area_sqm) || 0,
+      unit_value: Number(item.unit_value) || 0,
+      depreciation_pct: Number(item.details?.depreciation_pct) || 0,
+      floor_valuations: item.details?.floor_valuations ?? [],
+    }])
+    emit('changed')
+    await recalc()
+  } catch (e) {
+    buildingPricingError.value = parseApiError(e).message
+  }
+}
+
 const onPlantKindChange = async (item: AssessmentItemInput, species: string) => {
-  item.details = { ...(item.details ?? {}), plant_kind: species }
+  item.details = {
+    ...(item.details ?? {}),
+    plant_kind: species,
+    custom_plant_kind: species === 'Other' ? '' : undefined,
+    manual_unit_value: false,
+  }
+  if (species === 'Other') {
+    item.unit_value = 0
+    return
+  }
+  item.unit_value = 0
   await autoPricePlant(item)
 }
 
-const onPlantAgeChange = async (item: AssessmentItemInput, ageStr: string) => {
-  const age = Math.max(0, Number(ageStr) || 0)
-  item.details = { ...(item.details ?? {}), age_years: age }
+const onCustomPlantNameChange = (item: AssessmentItemInput, name: string) => {
+  item.details = { ...(item.details ?? {}), custom_plant_kind: name }
+}
+
+const onPlantAgeBracketChange = async (item: AssessmentItemInput, bracket: string) => {
+  item.details = {
+    ...(item.details ?? {}),
+    age_years: ageForBracket(bracket),
+    age_bracket: bracket,
+  }
+  await autoPricePlant(item)
+}
+
+const onBearingStatusChange = async (
+  item: AssessmentItemInput,
+  status: 'Bearing' | 'Non-bearing' | 'N/A',
+) => {
+  item.details = {
+    ...(item.details ?? {}),
+    bearing_status: status,
+  }
   await autoPricePlant(item)
 }
 
@@ -905,25 +1479,37 @@ const onPlantQuantityChange = (item: AssessmentItemInput) => {
   item.details = { ...(item.details ?? {}), quantity_trees: item.area_sqm }
 }
 
+const onPlantUnitValueChange = (item: AssessmentItemInput) => {
+  if (canEditPlantUnitValue.value) {
+    item.details = { ...(item.details ?? {}), manual_unit_value: true }
+  }
+}
+
 // Automatic price lookup for plants and trees based on species and age
 const autoPricePlant = async (item: AssessmentItemInput) => {
+  if (item.details?.plant_kind === 'Other' || item.details?.manual_unit_value) return
   const species = item.details?.plant_kind ?? 'Coconut'
   const age = Number(item.details?.age_years) || 0
   try {
-    const res = await lookupPlantPriceApi(species, age)
+    const res = await lookupPlantPriceApi(
+      species,
+      age,
+      String(item.details?.bearing_status ?? item.details?.fruit_classification ?? 'Bearing'),
+    )
     item.unit_value = res.unit_value
-    item.details = {
+    const details: NonNullable<AssessmentItemInput['details']> = {
       ...(item.details ?? {}),
-      plant_kind: res.species,
-      age_years: res.age_years,
-      stage: res.stage,
+      bearing_status: res.bearing_status,
       age_bracket: res.age_bracket,
-      is_bearing: res.is_bearing,
       unit: res.unit,
       standard_unit_value: res.unit_value,
     }
-  } catch {
-    /* fallback to current unit value */
+    delete details.stage
+    delete details.is_bearing
+    delete details.fruit_classification
+    item.details = details
+  } catch (e) {
+    error.value = parseApiError(e).message
   }
 }
 
@@ -932,11 +1518,21 @@ const lookupSmv = async (item: AssessmentItemInput) => {
   if (!canEdit.value || !props.barangay || item.item_type !== 'Land') return
   try {
     const rows = await fetchSmvApi(props.barangay, item.classification)
-    const match = rows.find((r) => r.actual_use === item.actual_use) ?? rows[0]
+    const subClassification = String(item.details?.sub_classification ?? '').trim()
+    const match = rows.find((rate) => rate.sub_classification === subClassification)
     if (match) item.unit_value = Number(match.unit_value)
   } catch {
     /* SMV lookup is a convenience; clerk can still type a value */
   }
+}
+
+const setLandSubClassification = (item: AssessmentItemInput, value: string) => {
+  item.details = { ...(item.details ?? {}), sub_classification: value }
+  void lookupSmv(item)
+}
+
+const onActualUseChange = (item: AssessmentItemInput) => {
+  item.assessment_level_pct = 0
 }
 
 const applyAssessment = (a: Assessment | null) => {
@@ -948,10 +1544,9 @@ const applyAssessment = (a: Assessment | null) => {
     form.exemption_reason = a.exemption_reason ?? ''
     form.effective_year = a.effective_year
     form.effective_quarter = a.effective_quarter
-    form.annual_tax_increase_pct = Number(a.annual_tax_increase_pct) || 3.0
-    form.annual_tax_increase_enabled = Boolean(a.annual_tax_increase_enabled)
     form.remarks = ''
     form.items = a.items.map((i) => ({
+      id: i.id,
       item_type: i.item_type,
       classification: i.classification,
       actual_use: i.actual_use,
@@ -959,18 +1554,20 @@ const applyAssessment = (a: Assessment | null) => {
       unit_value: Number(i.unit_value),
       adjustment_factor_pct: Number(i.adjustment_factor_pct),
       assessment_level_pct: Number(i.assessment_level_pct),
-      details: i.details ?? {},
+      details: {
+        ...(i.details ?? {}),
+        ...(i.item_type === 'Building' && i.details?.structural_type
+          ? { structural_type: normalizeBuildingType(i.details.structural_type) }
+          : {}),
+      },
     }))
     valuationSummary.value = a.valuation_summary ?? null
     taxSummary.value = a.tax_summary ?? null
-    annualTaxIncrease.value = a.annual_tax_increase ?? null
   } else {
     form.pin = props.defaultPin
     form.arp_number = props.defaultArp
     form.is_taxable = !props.taxExempt
     form.exemption_reason = props.exemptionNotes ?? ''
-    form.annual_tax_increase_pct = 3.0
-    form.annual_tax_increase_enabled = false
     form.items = [blankItem('Land')]
     lookupSmv(form.items[0])
   }
@@ -983,14 +1580,11 @@ const recalc = async () => {
     totals.mv = totals.av = 0
     valuationSummary.value = null
     taxSummary.value = null
-    annualTaxIncrease.value = null
     return
   }
   try {
     const res = await calculateAssessmentApi(form.items, form.is_taxable, {
       barangay: props.barangay,
-      annual_tax_increase_pct: form.annual_tax_increase_pct,
-      annual_tax_increase_enabled: form.annual_tax_increase_enabled,
       effective_year: form.effective_year,
     })
     calc.value = res.items
@@ -998,26 +1592,19 @@ const recalc = async () => {
     totals.av = res.total_assessed_value
     if (res.valuation_summary) valuationSummary.value = res.valuation_summary
     if (res.tax_summary) taxSummary.value = res.tax_summary
-    if (res.annual_tax_increase) annualTaxIncrease.value = res.annual_tax_increase
   } catch {
     /* transient validation errors while typing are expected */
   }
 }
 
-const yearlyProjections = computed<YearlyProjection[]>(() => {
-  return annualTaxIncrease.value?.projections ?? []
-})
-
 watch(
   () => [
     form.items,
     form.is_taxable,
-    form.annual_tax_increase_pct,
-    form.annual_tax_increase_enabled,
     form.effective_year,
   ],
   () => {
-    if (!canEdit.value && assessment.value) return
+    if (!canEdit.value && !canEditPlantUnitValue.value && assessment.value) return
     clearTimeout(timer)
     timer = setTimeout(recalc, 300)
   },
@@ -1027,7 +1614,14 @@ watch(
 const load = async () => {
   loading.value = true
   try {
-    applyAssessment(await fetchAssessmentApi(props.applicationId))
+    const [schedule, modifierSchedule, currentAssessment] = await Promise.all([
+      fetchBuildingScheduleApi(),
+      fetchModifierScheduleApi(),
+      fetchAssessmentApi(props.applicationId),
+    ])
+    buildingSchedule.value = schedule
+    groupModifierSchedule(modifierSchedule)
+    applyAssessment(currentAssessment)
     await recalc()
   } catch (e) {
     error.value = parseApiError(e).message
@@ -1059,8 +1653,6 @@ const payload = () => ({
   exemption_reason: form.is_taxable ? undefined : form.exemption_reason,
   effective_year: form.effective_year,
   effective_quarter: form.effective_quarter,
-  annual_tax_increase_pct: form.annual_tax_increase_pct,
-  annual_tax_increase_enabled: form.annual_tax_increase_enabled,
   remarks: form.remarks,
   items: form.items,
 })

@@ -179,6 +179,19 @@
         </NavItem>
         <NavItem
           :collapsed="!isMobile && isCollapsed"
+          to="/admin/smv-administration"
+          label="SMV Administration"
+          :active="isActive('/admin/smv-administration')"
+          @click="closeMobileIfMobile"
+        >
+          <template #icon>
+            <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v3m0 0c-3.5 0-6 2.7-6 6.2S8.5 18 12 18s6-2.7 6-5.8S15.5 6 12 6zm0 0v12m-5.7-6h11.4M8 20h8" />
+            </svg>
+          </template>
+        </NavItem>
+        <NavItem
+          :collapsed="!isMobile && isCollapsed"
           to="/admin/users"
           label="User Management"
           :active="isActive('/admin/users')"

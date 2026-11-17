@@ -141,7 +141,7 @@
             <FormSelect
               v-model="formData.landClassification"
               label="Land Classification"
-              :options="landClassifications"
+              :options="landClassificationOptions"
               required
             />
           </div>
@@ -150,7 +150,7 @@
             <FormSelect
               v-model="formData.actualUse"
               label="Actual Use"
-              :options="actualUseOptions"
+              :options="registrationActualUseOptions"
               required
             />
             <FormInput
@@ -269,13 +269,7 @@
             />
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormInput
-              v-model="formData.areaMeasurement"
-              label="Area Measurement (sq.m)"
-              type="number"
-              placeholder="0.00"
-            />
+          <div class="grid grid-cols-1 gap-4">
             <FormInput
               v-model="formData.surveyReference"
               label="Survey Reference"
@@ -436,6 +430,7 @@ import type { PropertyDocument } from '@/stores/property'
 import { usePropertyStore } from '@/stores/property'
 import { useTaxpayerStore } from '@/stores/taxpayer'
 import { parseApiError } from '@/services/apiError'
+import { actualUseOptions, buildingStructuralTypes, landClassifications } from '@/constants/assessment'
 
 const router = useRouter()
 const route = useRoute()
@@ -462,9 +457,7 @@ const steps = [
 ]
 
 const propertyTypes = ['Residential', 'Commercial', 'Agricultural', 'Industrial', 'Mixed-Use']
-const landClassifications = ['Residential', 'Commercial', 'Agricultural', 'Forest', 'Mineral']
-const actualUseOptions = ['Residential', 'Commercial', 'Agricultural', 'Industrial', 'Institutional']
-const buildingTypes = ['Concrete', 'Wood', 'Steel', 'Mixed', 'Stone']
+const buildingTypes = buildingStructuralTypes
 const documents = ref<PropertyDocument[]>(createEmptyDocuments())
 
 const uploadedDocCount = computed(() => countUploadedDocuments(documents.value))
@@ -492,19 +485,27 @@ const formData = ref({
   // Step 3
   street: '',
   barangay: '',
-  municipality: '',
-  province: '',
-  zip: '',
+  municipality: 'Magarao',
+  province: 'Camarines Sur',
+  zip: '4403',
   // Step 4
   northBoundary: '',
   southBoundary: '',
   eastBoundary: '',
   westBoundary: '',
-  areaMeasurement: '',
   surveyReference: '',
   buildingType: '',
   floors: '',
   buildingArea: '',
+})
+
+const landClassificationOptions = computed(() => {
+  const current = formData.value.landClassification
+  return current && !landClassifications.includes(current) ? [...landClassifications, current] : landClassifications
+})
+const registrationActualUseOptions = computed(() => {
+  const current = formData.value.actualUse
+  return current && !actualUseOptions.includes(current) ? [...actualUseOptions, current] : actualUseOptions
 })
 
 const ensureDraftApplication = async () => {
@@ -598,7 +599,6 @@ const buildPayload = () => {
       southBoundary: formData.value.southBoundary,
       eastBoundary: formData.value.eastBoundary,
       westBoundary: formData.value.westBoundary,
-      areaMeasurement: formData.value.areaMeasurement,
       surveyReference: formData.value.surveyReference,
       buildingType: formData.value.buildingType,
       floors: formData.value.floors,
@@ -658,7 +658,6 @@ const loadFromProperty = (id: string) => {
     formData.value.southBoundary = tech.southBoundary || ''
     formData.value.eastBoundary = tech.eastBoundary || ''
     formData.value.westBoundary = tech.westBoundary || ''
-    formData.value.areaMeasurement = tech.areaMeasurement || ''
     formData.value.surveyReference = tech.surveyReference || ''
     formData.value.buildingType = tech.buildingType || ''
     formData.value.floors = tech.floors || ''

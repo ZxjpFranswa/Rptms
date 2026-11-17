@@ -12,6 +12,7 @@ import AdminDashboard from '@/views/admin/AdminDashboard.vue'
 import UserManagement from '@/views/admin/UserManagement.vue'
 import AuditLogsView from '@/views/admin/AuditLogsView.vue'
 import SettingsView from '@/views/admin/SettingsView.vue'
+import SmvAdministrationView from '@/views/admin/SmvAdministrationView.vue'
 import PlaceholderView from '@/views/PlaceholderView.vue'
 import ClerkAssessmentsView from '@/views/clerk/ClerkAssessmentsView.vue'
 import AssessorAssessmentsView from '@/views/assessor/AssessorAssessmentsView.vue'
@@ -67,6 +68,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'users', name: 'UserManagement', component: UserManagement },
       { path: 'settings', name: 'Settings', component: SettingsView },
       { path: 'audit-logs', name: 'AuditLogs', component: AuditLogsView },
+      { path: 'smv-administration', name: 'SmvAdministration', component: SmvAdministrationView },
+      { path: 'plant-pricing', redirect: { name: 'SmvAdministration' } },
     ],
   },
   {

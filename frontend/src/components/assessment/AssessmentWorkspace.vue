@@ -45,7 +45,7 @@
       </select>
       <select v-model="filters.classification" class="px-3 py-2 border border-gray-300 rounded-lg text-sm" @change="load(1)">
         <option value="">All classifications</option>
-        <option v-for="c in classes" :key="c">{{ c }}</option>
+        <option v-for="c in landClassifications" :key="c">{{ c }}</option>
       </select>
     </div>
 
@@ -141,6 +141,9 @@
               :default-arp="selected.arp_number ?? ''"
               :default-classification="selected.land_classification || selected.property_type || 'Residential'"
               :default-area="selected.total_area"
+              :default-building-type="selected.building_type || ''"
+              :default-building-area="selected.building_area"
+              :default-building-storeys="selected.building_storeys"
               :tax-exempt="selected.tax_exempt"
               :exemption-notes="selected.exemption_notes"
               @changed="load(meta.current_page)"
@@ -161,18 +164,23 @@ import {
   type AssessmentStats,
 } from '@/services/assessmentsApi'
 import { parseApiError } from '@/services/apiError'
+import { landClassifications } from '@/constants/assessment'
 
-const props = defineProps<{ role: 'clerk' | 'assessor' }>()
-
-const classes = ['Residential', 'Commercial', 'Agricultural', 'Industrial', 'Special']
+const props = defineProps<{ role: 'clerk' | 'assessor' | 'admin' }>()
 
 const title = computed(() =>
-  props.role === 'clerk' ? 'Appraisal & Assessment' : 'Assessment Reviews',
+  props.role === 'clerk'
+    ? 'Appraisal & Assessment'
+    : props.role === 'admin'
+      ? 'Schedule of Market Values (SMV) Management'
+      : 'Assessment Reviews',
 )
 const subtitle = computed(() =>
   props.role === 'clerk'
     ? 'Encode appraisals, compute market and assessed values, and submit records for review.'
-    : 'Validate appraisals, decide on submitted assessments, and authorize Tax Declarations.',
+    : props.role === 'admin'
+      ? 'Manage official LGU baseline rates, depreciation schedules, and assessment percentages.'
+      : 'Validate appraisals, decide on submitted assessments, and authorize Tax Declarations.',
 )
 
 const statusOptions = computed(() =>
@@ -186,7 +194,16 @@ const statusOptions = computed(() =>
         { value: 'Authorized', label: 'Authorized' },
         { value: 'Rejected', label: 'Rejected' },
       ]
-    : [
+    : props.role === 'admin'
+      ? [
+          { value: 'Draft', label: 'Draft' },
+          { value: 'Returned', label: 'Returned' },
+          { value: 'UnderReview', label: 'Under review' },
+          { value: 'Approved', label: 'Approved' },
+          { value: 'Authorized', label: 'Authorized' },
+          { value: 'Rejected', label: 'Rejected' },
+        ]
+      : [
         { value: 'UnderReview', label: 'Awaiting review' },
         { value: 'Approved', label: 'Approved (awaiting authorization)' },
         { value: 'Authorized', label: 'Authorized' },
@@ -223,7 +240,14 @@ const cards = computed<Card[]>(() => {
         { label: 'Returned for correction', value: s.returned, tone: 'text-yellow-700', filter: 'Returned' },
         { label: 'Pending review', value: s.under_review, tone: 'text-blue-700', filter: 'UnderReview' },
       ]
-    : [
+    : props.role === 'admin'
+      ? [
+          { label: 'Drafts to price', value: s.draft, tone: 'text-gray-900', filter: 'Draft' },
+          { label: 'Returned to clerk', value: s.returned, tone: 'text-yellow-700', filter: 'Returned' },
+          { label: 'All properties', value: meta.total, tone: 'text-primary-700' },
+          { label: 'Total assessed value', value: s.total_assessed_value, tone: 'text-emerald-800', money: true },
+        ]
+      : [
         { label: 'Awaiting review', value: s.under_review, tone: 'text-blue-700', filter: 'UnderReview' },
         { label: 'Awaiting authorization', value: s.approved, tone: 'text-green-700', filter: 'Approved' },
         { label: 'Authorized TDs', value: s.authorized, tone: 'text-emerald-700', filter: 'Authorized' },
@@ -277,6 +301,9 @@ const actionLabel = (row: AssessmentRow) => {
     if (s === 'NotStarted') return 'Start'
     if (s === 'Draft' || s === 'Returned') return 'Edit'
     return 'View'
+  }
+  if (props.role === 'admin') {
+    return s === 'Draft' || s === 'Returned' ? 'Price plants' : 'View'
   }
   if (s === 'UnderReview') return 'Review'
   if (s === 'Approved') return 'Authorize'

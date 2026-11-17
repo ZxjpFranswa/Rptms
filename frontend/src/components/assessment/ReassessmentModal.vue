@@ -353,7 +353,7 @@ interface Props {
   applicationId: string
   currentMarketValue: number
   currentAssessedValue: number
-  role: 'clerk' | 'assessor'
+  role: 'clerk' | 'assessor' | 'admin'
 }
 
 const props = defineProps<Props>()
@@ -365,7 +365,7 @@ const showCreateForm = ref(false)
 const createError = ref('')
 const reassessments = ref<Reassessment[]>([])
 
-const canCreate = computed(() => true)
+const canCreate = computed(() => props.role !== 'admin')
 
 const currentAnnualTax = computed(() => round(props.currentAssessedValue * 0.02, 2))
 
