@@ -15,7 +15,9 @@ php artisan serve
 
 API base URL: `http://localhost:8000/api`
 
-Demo logins (password `demo`): `clerk`, `assessor`, `admin`
+Set `DEMO_USERS_PASSWORD` in `.env` before seeding demo users.
+
+To configure taxpayer accounts from a private local JSON file, set `TAXPAYER_SETUP_FILE` in `.env` and run `php setup_taxpayer_accounts.php` from the backend directory. Each JSON record must include `username`, `first_name`, `last_name`, `email`, `tin`, `contact`, `address`, `intake_ref`, and `td_number`; `middle_name` and `alt_username` are optional. Keep the JSON file outside version control.
 
 ## Docker
 
