@@ -17,6 +17,16 @@
       </button>
     </div>
 
+    <BillingRoleProcess
+      title="Revenue Clerk process"
+      :steps="[
+        'Review cashier advance requests',
+        'Verify the property and requested coverage',
+        'Generate the SOA with the applicable charges',
+        'Submit the SOA to the Treasurer for review',
+      ]"
+    />
+
     <!-- Notification Banner when SOA is Generated -->
     <div
       v-if="soaSuccessNotice"
@@ -236,6 +246,7 @@
                 >
                   Forwarded to Treasurer
                 </span>
+                <BillingWorkflowProgress class="mt-2" :status="soa.status" />
               </td>
               <td class="py-3 px-4 text-center whitespace-nowrap">
                 <div class="flex items-center justify-center gap-1.5">
@@ -420,6 +431,14 @@
                   >
                     Declined
                   </span>
+                  <BillingWorkflowProgress
+                    class="mt-2"
+                    :status="req.status === 'Pending'
+                      ? 'RequestPending'
+                      : req.status === 'Rejected'
+                      ? 'RequestRejected'
+                      : (req.statement_of_account?.status || 'Issued')"
+                  />
                 </td>
                 <td class="py-3 px-4 text-center whitespace-nowrap">
                   <div v-if="req.status === 'Pending'" class="flex items-center justify-center gap-2">
@@ -635,7 +654,7 @@
               <label class="block text-xs font-semibold text-gray-700 mb-1">As-Of Date (Computation Base)</label>
               <input
                 v-model="createForm.as_of_date"
-                @input="createForm.valid_until = getEndOfCurrentQuarter(createForm.as_of_date)"
+                @input="updateAsOfDate"
                 type="date"
                 class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:outline-none"
               />
@@ -699,35 +718,41 @@
                   class="mt-0.5 text-primary-600 focus:ring-primary-500"
                 />
                 <div>
-                  <span class="block font-bold">{{ currentQuarterNum === 4 ? `Advance Payment (Year ${nextYearNum})` : 'Pay Succeeding Quarters' }}</span>
+                  <span class="block font-bold">Advance Payment Through Year {{ createForm.target_year }}</span>
                   <span class="block text-[11px] text-gray-500 font-normal">
-                    {{ currentQuarterNum === 4 ? `Assess advance billing for Tax Year ${nextYearNum}` : 'Allow advance payment for succeeding quarters' }}
+                    Include overdue/current dues and coverage through the selected year and quarter, up to three future years.
                   </span>
                 </div>
               </label>
             </div>
 
-            <!-- Target Quarter Selector when Succeeding Quarters is chosen -->
-            <div v-if="createForm.coverage_mode === 'succeeding'" class="p-2.5 bg-white border border-primary-200 rounded-lg flex items-center justify-between gap-3">
-              <span class="text-xs font-semibold text-gray-700">
-                {{ currentQuarterNum === 4 ? `Advance Coverage for Year ${nextYearNum}:` : 'Advance Coverage Up To:' }}
-              </span>
-              <select
-                v-model.number="createForm.target_quarter"
-                class="px-3 py-1.5 text-xs font-medium border border-gray-300 rounded-lg bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary-500 focus:outline-none"
-              >
-                <template v-if="currentQuarterNum === 4">
-                  <option :value="4">Quarter 4 (Full Year {{ nextYearNum }} - 20% Advance Discount Eligible)</option>
-                  <option :value="1">Quarter 1 ({{ nextYearNum }} Q1)</option>
-                  <option :value="2">Quarter 2 ({{ nextYearNum }} Q1 & Q2)</option>
-                  <option :value="3">Quarter 3 ({{ nextYearNum }} Q1 to Q3)</option>
-                </template>
-                <template v-else>
-                  <option v-for="q in [1, 2, 3, 4]" :key="q" :value="q">
-                    {{ q === 4 ? 'Quarter 4 (Full Year Assessment)' : `Quarter ${q}` }}
+            <div v-if="createForm.coverage_mode === 'succeeding'" class="grid grid-cols-2 gap-3 p-2.5 bg-white border border-primary-200 rounded-lg">
+              <label class="text-xs font-semibold text-gray-700">
+                Advance through year
+                <select
+                  v-model.number="createForm.target_year"
+                  @change="onTargetYearChange"
+                  class="mt-1 w-full px-3 py-1.5 font-medium border border-gray-300 rounded-lg bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                >
+                  <option v-for="year in succeedingTargetYears" :key="year" :value="year">{{ year }}</option>
+                </select>
+              </label>
+              <label class="text-xs font-semibold text-gray-700">
+                Through quarter
+                <select
+                  v-model.number="createForm.target_quarter"
+                  class="mt-1 w-full px-3 py-1.5 font-medium border border-gray-300 rounded-lg bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary-500 focus:outline-none"
+                >
+                  <option
+                    v-for="quarter in [1, 2, 3, 4]"
+                    :key="quarter"
+                    :value="quarter"
+                    :disabled="createForm.target_year === currentYearNum && quarter < currentQuarterNum"
+                  >
+                    Q{{ quarter }}{{ quarter === 4 ? ' (Full Year)' : '' }}
                   </option>
-                </template>
-              </select>
+                </select>
+              </label>
             </div>
           </div>
 
@@ -855,6 +880,8 @@ import {
   type SoaRequestData,
 } from '@/services/billingApi'
 import SoaDocumentModal from '@/components/billing/SoaDocumentModal.vue'
+import BillingWorkflowProgress from '@/components/billing/BillingWorkflowProgress.vue'
+import BillingRoleProcess from '@/components/billing/BillingRoleProcess.vue'
 import { magaraoBarangays } from '@/constants/assessment'
 
 const soas = ref<StatementOfAccountData[]>([])
@@ -901,6 +928,9 @@ const searchingProperties = ref(false)
 const propertySearchResults = ref<PropertySearchResult[]>([])
 const selectedProperty = ref<PropertySearchResult | null>(null)
 const todayStr = new Date().toISOString().split('T')[0]
+const initialDate = new Date()
+const initialYear = initialDate.getFullYear()
+const initialQuarter = Math.ceil((initialDate.getMonth() + 1) / 3)
 
 const currentQuarterNum = computed(() => {
   const d = createForm.value.as_of_date ? new Date(createForm.value.as_of_date) : new Date()
@@ -913,14 +943,30 @@ const currentYearNum = computed(() => {
 })
 
 const nextYearNum = computed(() => currentYearNum.value + 1)
+const succeedingTargetYears = computed(() => [0, 1, 2, 3].map(offset => currentYearNum.value + offset))
 
 const createForm = ref({
   as_of_date: todayStr,
   valid_until: getEndOfCurrentQuarter(todayStr),
   remarks: '',
   coverage_mode: 'current' as 'current' | 'succeeding',
+  target_year: initialQuarter === 4 ? initialYear + 1 : initialYear,
   target_quarter: 4,
 })
+
+const updateAsOfDate = () => {
+  createForm.value.valid_until = getEndOfCurrentQuarter(createForm.value.as_of_date)
+  if (createForm.value.target_year < currentYearNum.value || createForm.value.target_year > currentYearNum.value + 3) {
+    createForm.value.target_year = currentYearNum.value
+  }
+  onTargetYearChange()
+}
+
+const onTargetYearChange = () => {
+  if (createForm.value.target_year === currentYearNum.value && createForm.value.target_quarter < currentQuarterNum.value) {
+    createForm.value.target_quarter = currentQuarterNum.value
+  }
+}
 
 const loadTaxpayersList = async () => {
   if (allTaxpayersList.value.length > 0) return
@@ -1024,6 +1070,7 @@ const openCreateModal = () => {
     valid_until: getEndOfCurrentQuarter(today),
     remarks: '',
     coverage_mode: 'current',
+    target_year: currentQuarterNum.value === 4 ? currentYearNum.value + 1 : currentYearNum.value,
     target_quarter: 4,
   }
   showCreateModal.value = true
@@ -1076,7 +1123,7 @@ const handleCreateSoa = async () => {
       remarks: createForm.value.remarks,
       pay_succeeding_quarters: createForm.value.coverage_mode === 'succeeding',
       target_quarter: createForm.value.coverage_mode === 'succeeding' ? createForm.value.target_quarter : undefined,
-      target_year: createForm.value.coverage_mode === 'succeeding' ? (currentQuarterNum.value === 4 ? nextYearNum.value : currentYearNum.value) : undefined,
+      target_year: createForm.value.coverage_mode === 'succeeding' ? createForm.value.target_year : undefined,
     })
     showCreateModal.value = false
     await loadSoas()

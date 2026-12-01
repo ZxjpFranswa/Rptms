@@ -8,6 +8,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\SoaStatus;
 use App\Enums\UserRole;
 use App\Models\Payment;
+use App\Models\DeclarationChange;
 use App\Models\SoaRequest;
 use App\Models\StatementOfAccount;
 use App\Models\TaxBill;
@@ -15,7 +16,9 @@ use App\Models\TaxDeclaration;
 use App\Models\Taxpayer;
 use App\Models\User;
 use App\Services\BillingService;
+use App\Services\BillingSettingsService;
 use App\Services\PaymentService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\Sanctum;
@@ -639,6 +642,195 @@ class BillingWorkflowTest extends TestCase
         $this->assertEquals('Issued', $cashierPropAfter['active_soa']['status']);
     }
 
+    public function test_future_year_bill_does_not_inflate_current_outstanding_balance(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-01 10:00:00'));
+
+        try {
+            $billingService = app(BillingService::class);
+            $billingService->generateBill($this->td, 2026, $this->clerk);
+            $billingService->generateBill($this->td, 2027, $this->clerk);
+
+            $soa = $billingService->generateStatementOfAccount($this->td, $this->clerk, [
+                'as_of_date' => '2026-12-01',
+            ]);
+            if ($soa->status === SoaStatus::PendingApproval) {
+                $billingService->approveSoa($soa, $this->treasurer);
+                $soa = $soa->fresh();
+            }
+
+            $payment = app(PaymentService::class)->recordPayment($soa, $this->cashier, [
+                'amount_tendered' => (float) $soa->total_amount_due,
+                'payment_method' => 'Cash',
+                'payment_date' => '2026-12-01',
+            ]);
+
+            $this->assertEquals(0, (float) $payment->balance_after);
+
+            Sanctum::actingAs($this->cashier);
+
+            $searchRes = $this->getJson('/api/billing/search')->assertOk();
+            $property = collect($searchRes->json())->firstWhere('tax_declaration_id', $this->td->id);
+            $this->assertEquals('Fully Paid', $property['payment_status']);
+            $this->assertEquals(0, $property['outstanding_principal']);
+
+            $duesRes = $this->getJson("/api/billing/properties/{$this->td->id}/dues")->assertOk();
+            $this->assertEquals('Fully Paid', $duesRes->json('property.payment_status'));
+            $this->assertEquals(0, $duesRes->json('property.outstanding_principal'));
+
+            $receiptRes = $this->getJson("/api/billing/receipts/{$payment->id}")->assertOk();
+            $this->assertEquals(0, $receiptRes->json('balance_after'));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_treasurer_can_search_and_view_taxpayer_property_register(): void
+    {
+        $secondApplication = \App\Models\Application::create([
+            'intake_ref' => 'APP-2024-0002',
+            'taxpayer_id' => $this->taxpayer->id,
+            'taxpayer_name' => 'Maria Santos',
+            'property_type' => 'Residential',
+            'barangay' => 'San Isidro',
+            'submission_date' => '2024-01-02',
+            'status' => \App\Enums\ApplicationStatus::Active,
+        ]);
+        $secondAssessment = \App\Models\Assessment::create([
+            'application_id' => $secondApplication->id,
+            'pin' => '026-20-0002-000-00',
+            'arp_number' => '026-20-0002',
+            'total_market_value' => 750000.00,
+            'total_assessed_value' => 375000.00,
+            'taxability_status' => 'Taxable',
+            'effective_year' => 2024,
+            'effective_quarter' => 1,
+            'status' => 'Authorized',
+        ]);
+        $secondTd = TaxDeclaration::create([
+            'assessment_id' => $secondAssessment->id,
+            'td_number' => 'TD-2024-0002',
+            'owner_name' => 'Maria Santos',
+            'barangay' => 'San Isidro',
+            'total_market_value' => 750000.00,
+            'total_assessed_value' => 375000.00,
+            'effectivity_date' => '2024-01-01',
+            'status' => 'Active',
+        ]);
+
+        $currentYear = (int) now()->year;
+        $billingService = app(BillingService::class);
+        $currentBill = $billingService->generateBill($this->td, $currentYear, $this->clerk);
+        $billingService->generateBill($this->td, $currentYear + 1, $this->clerk);
+
+        Sanctum::actingAs($this->treasurer);
+        $pageOne = $this->getJson('/api/treasurer/taxpayers?q=Maria&per_page=1')->assertOk();
+        $pageOne->assertJsonPath('total', 2);
+        $pageOne->assertJsonPath('last_page', 2);
+        $row = $pageOne->json('data.0');
+        $this->assertEquals($currentBill->total_tax, $row['outstanding_principal']);
+
+        $pageTwo = $this->getJson('/api/treasurer/taxpayers?q=Maria&per_page=1&page=2')->assertOk();
+        $this->assertNotEquals($row['tax_declaration_id'], $pageTwo->json('data.0.tax_declaration_id'));
+
+        $details = $this->getJson("/api/treasurer/taxpayers/{$this->td->id}")->assertOk();
+        $details->assertJsonPath('property.td_number', $this->td->td_number);
+        $this->assertTrue(collect($details->json('bills'))->contains('is_future_year', true));
+
+        Sanctum::actingAs($this->cashier);
+        $this->getJson('/api/treasurer/taxpayers')->assertForbidden();
+    }
+
+    public function test_taxpayer_soa_detail_shows_advance_payment_discount_estimate(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-01 10:00:00'));
+
+        try {
+            $soa = app(BillingService::class)->generateStatementOfAccount($this->td, $this->clerk, [
+                'as_of_date' => '2026-12-01',
+                'pay_succeeding_quarters' => true,
+                'target_year' => 2027,
+                'target_quarter' => 4,
+            ]);
+
+            Sanctum::actingAs($this->taxpayerUser);
+            $response = $this->getJson("/api/billing/soas/{$soa->id}")->assertOk();
+            $advanceItem = collect($response->json('items'))->firstWhere('taxable_year', 2027);
+
+            $this->assertNotNull($advanceItem);
+            $this->assertEquals('Advance', $advanceItem['estimated_discount_type']);
+            $this->assertGreaterThan(0, $advanceItem['estimated_discount_amount']);
+            $this->assertGreaterThan(0, $response->json('estimated_advance_discount_total'));
+            $this->assertEquals(
+                round((float) $response->json('total_amount_due') - (float) $response->json('estimated_discount_total'), 2),
+                (float) $response->json('estimated_amount_due')
+            );
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_taxpayer_portal_total_to_pay_includes_active_soa_discounts(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-01 10:00:00'));
+
+        try {
+            $soa = app(BillingService::class)->generateStatementOfAccount($this->td, $this->clerk, [
+                'as_of_date' => '2026-12-01',
+                'pay_succeeding_quarters' => true,
+                'target_year' => 2027,
+                'target_quarter' => 4,
+            ]);
+
+            Sanctum::actingAs($this->taxpayerUser);
+            $response = $this->getJson('/api/portal/dues')->assertOk();
+            $property = collect($response->json('properties'))->firstWhere('tax_declaration_id', $this->td->id);
+
+            $this->assertNotNull($property);
+            $this->assertEquals($soa->id, $property['active_soa']['id']);
+            $this->assertGreaterThan(0, $property['estimated_discount_total']);
+            $this->assertEquals(
+                round($property['total_due_before_discounts'] - $property['estimated_discount_total'], 2),
+                $property['total_due']
+            );
+            $this->assertEquals($property['total_due'], $response->json('total_outstanding'));
+            $this->assertEquals(
+                round(
+                    $response->json('total_outstanding_before_discounts')
+                    - $response->json('estimated_discount_total'),
+                    2
+                ),
+                $response->json('total_outstanding')
+            );
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function test_taxpayer_portal_total_to_pay_applies_current_bill_discounts_without_active_soa(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-02-01 10:00:00'));
+
+        try {
+            app(BillingService::class)->generateBill($this->td, 2026, $this->clerk);
+
+            Sanctum::actingAs($this->taxpayerUser);
+            $response = $this->getJson('/api/portal/dues')->assertOk();
+            $property = collect($response->json('properties'))->firstWhere('tax_declaration_id', $this->td->id);
+
+            $this->assertNotNull($property);
+            $this->assertNull($property['active_soa']);
+            $this->assertGreaterThan(0, $property['estimated_discount_total']);
+            $this->assertEquals(
+                round($property['total_due_before_discounts'] - $property['estimated_discount_total'], 2),
+                $property['total_due']
+            );
+            $this->assertEquals($property['total_due'], $response->json('total_outstanding'));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_billing_search_and_property_dues_return_correct_payment_status(): void
     {
         $billingService = app(BillingService::class);
@@ -855,6 +1047,136 @@ class BillingWorkflowTest extends TestCase
         $payRes->assertCreated();
         $this->assertEquals('Posted', $payRes->json('status'));
         $this->assertNotEmpty($payRes->json('or_number'));
+    }
+
+    public function test_future_rate_version_does_not_change_existing_or_prior_year_bills(): void
+    {
+        $year = (int) now()->year;
+        $billingService = app(BillingService::class);
+        $currentBill = $billingService->generateBill($this->td, $year, $this->clerk);
+
+        app(BillingSettingsService::class)->update([
+            'effectiveTaxYear' => $year + 1,
+            'basicRatePct' => 2.0,
+            'sefRatePct' => 1.5,
+            'changeNote' => 'Future-year rate revision',
+        ], $this->clerk);
+
+        $futureBill = $billingService->generateBill($this->td, $year + 1, $this->clerk);
+        $this->assertEquals(10000.00, (float) $currentBill->fresh()->total_tax);
+        $this->assertEquals(17500.00, (float) $futureBill->total_tax);
+        $this->assertNotNull($futureBill->billing_rate_version_id);
+    }
+
+    public function test_declaration_change_only_affects_bills_from_its_effective_year(): void
+    {
+        $year = (int) now()->year;
+        $billingService = app(BillingService::class);
+        $currentBill = $billingService->generateBill($this->td, $year, $this->clerk);
+        $assessment = $this->td->assessment;
+
+        DeclarationChange::query()->create([
+            'tax_declaration_id' => $this->td->id,
+            'effective_year' => $year + 1,
+            'effective_quarter' => 1,
+            'change_type' => 'Increase',
+            'status' => 'Scheduled',
+            'reason' => 'Scheduled reassessment',
+            'previous_market_value' => 1000000,
+            'new_market_value' => 1500000,
+            'previous_assessed_value' => 500000,
+            'new_assessed_value' => 750000,
+        ]);
+        $assessment->update(['total_market_value' => 1500000, 'total_assessed_value' => 750000]);
+        $this->td->update(['total_market_value' => 1500000, 'total_assessed_value' => 750000]);
+
+        $futureBill = $billingService->generateBill($this->td->fresh(), $year + 1, $this->clerk);
+
+        $this->assertEquals(10000.00, (float) $currentBill->fresh()->total_tax);
+        $this->assertEquals(500000.00, (float) $currentBill->fresh()->assessed_value);
+        $this->assertEquals(15000.00, (float) $futureBill->total_tax);
+        $this->assertEquals(750000.00, (float) $futureBill->assessed_value);
+    }
+
+    public function test_reassessment_creates_and_advances_declaration_change_status(): void
+    {
+        $assessor = User::factory()->create([
+            'username' => 'municipal_assessor',
+            'role' => UserRole::MunicipalAssessor,
+        ]);
+        Sanctum::actingAs($assessor);
+        $response = $this->postJson("/api/applications/{$this->td->assessment->application_id}/reassessments", [
+            'adjustment_pct' => 10,
+            'reassessment_type' => 'Increase',
+            'reason' => 'Scheduled valuation change',
+            'effective_year' => now()->year + 1,
+            'effective_quarter' => 1,
+        ]);
+        $response->assertCreated();
+        $reassessmentId = $response->json('id');
+
+        $this->assertDatabaseHas('declaration_changes', [
+            'reassessment_id' => $reassessmentId,
+            'status' => 'Pending',
+            'effective_year' => now()->year + 1,
+        ]);
+
+        $this->postJson("/api/reassessments/{$reassessmentId}/approve", [
+            'remarks' => 'Approved for next tax year',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('declaration_changes', [
+            'reassessment_id' => $reassessmentId,
+            'status' => 'Scheduled',
+        ]);
+        $this->assertEquals(2024, $this->td->assessment->fresh()->effective_year);
+    }
+
+    public function test_advance_estimate_includes_overdue_current_and_three_future_full_years(): void
+    {
+        $year = (int) now()->year;
+        $billingService = app(BillingService::class);
+        $billingService->generateBill($this->td, $year - 2, $this->clerk);
+
+        $estimate = $billingService->estimateAdvancePayment($this->td, Carbon::create($year, 10, 10));
+        $years = collect($estimate['years'])->pluck('taxable_year')->all();
+
+        $this->assertContains($year - 2, $years);
+        $this->assertContains($year, $years);
+        $this->assertContains($year + 1, $years);
+        $this->assertContains($year + 2, $years);
+        $this->assertContains($year + 3, $years);
+        $this->assertGreaterThan(0, $estimate['overdue_balance']);
+        $this->assertGreaterThan(0, $estimate['total_payable']);
+    }
+
+    public function test_advance_estimate_stops_at_selected_tax_year_and_quarter(): void
+    {
+        $year = (int) now()->year;
+        $estimate = app(BillingService::class)->estimateAdvancePayment(
+            $this->td,
+            Carbon::create($year, 10, 10),
+            $year + 1,
+            2,
+        );
+        $selectedYear = collect($estimate['years'])->firstWhere('taxable_year', $year + 1);
+
+        $this->assertEquals($year + 1, $estimate['target_year']);
+        $this->assertEquals(2, $estimate['target_quarter']);
+        $this->assertEquals(2, $selectedYear['through_quarter']);
+        $this->assertEquals(5000.00, $selectedYear['principal']);
+        $this->assertFalse(collect($estimate['years'])->contains('taxable_year', $year + 2));
+    }
+
+    public function test_advance_soa_cannot_exceed_three_full_future_years(): void
+    {
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+
+        app(BillingService::class)->generateStatementOfAccount($this->td, $this->clerk, [
+            'as_of_date' => now()->toDateString(),
+            'target_year' => now()->year + 4,
+            'target_quarter' => 4,
+        ]);
     }
 
     public function test_annual_tax_bill_command_generates_missing_bill_without_issuing_soa(): void

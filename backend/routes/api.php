@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\TaxpayerController;
 use App\Http\Controllers\Api\TaxpayerDeclarationController;
 use App\Http\Controllers\Api\TaxpayerRegistrationController;
 use App\Http\Controllers\Api\TaxpayerVerificationController;
+use App\Http\Controllers\Api\TreasurerTaxpayerController;
 use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -278,6 +279,11 @@ Route::middleware('auth:sanctum')->group(function () {
             ->middleware('role:Administrator');
     });
 
+    Route::prefix('treasurer/taxpayers')->middleware('role:Treasurer,Administrator')->group(function () {
+        Route::get('/', [TreasurerTaxpayerController::class, 'index']);
+        Route::get('{taxDeclaration}', [TreasurerTaxpayerController::class, 'show']);
+    });
+
     // Taxpayer Self-Service Verification Status (Pending or Approved Taxpayer accounts)
     Route::prefix('taxpayer-registration')->middleware('role:Taxpayer')->group(function () {
         Route::get('me', [TaxpayerRegistrationController::class, 'me']);
@@ -289,6 +295,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Taxpayer Portal (Strictly Verified & Linked Taxpayer accounts only)
     Route::prefix('portal')->middleware(['role:Taxpayer', 'verified.taxpayer'])->group(function () {
         Route::get('dues', [\App\Http\Controllers\Api\TaxpayerPortalController::class, 'myDues']);
+        Route::get('advance-estimate/{taxDeclaration}', [\App\Http\Controllers\Api\TaxpayerPortalController::class, 'advancePaymentEstimate']);
         Route::get('bills', [\App\Http\Controllers\Api\TaxpayerPortalController::class, 'myBills']);
         Route::get('soas', [\App\Http\Controllers\Api\TaxpayerPortalController::class, 'mySoas']);
         Route::get('payments', [\App\Http\Controllers\Api\TaxpayerPortalController::class, 'myPayments']);

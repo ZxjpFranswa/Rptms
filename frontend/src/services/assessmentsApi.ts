@@ -164,6 +164,11 @@ export interface Reassessment {
   created_at: string
   creator?: { id: string; full_name: string } | null
   approver?: { id: string; full_name: string } | null
+  declaration_change?: {
+    status: 'Pending' | 'Scheduled' | 'Applied' | 'Rejected'
+    effective_year: number
+    effective_quarter: number
+  } | null
 }
 
 export interface LandPhoto {

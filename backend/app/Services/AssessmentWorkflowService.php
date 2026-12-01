@@ -8,6 +8,7 @@ use App\Models\Application;
 use App\Models\Assessment;
 use App\Models\AssessmentItem;
 use App\Models\AssessmentStatusHistory;
+use App\Models\DeclarationChange;
 use App\Models\Reassessment;
 use App\Models\TaxDeclaration;
 use App\Models\User;
@@ -22,6 +23,7 @@ class AssessmentWorkflowService
     public function __construct(
         private readonly AppraisalCalculationService $calculator,
         private readonly BillingService $billingService,
+        private readonly NotificationService $notifications,
     ) {}
 
     /**
@@ -788,6 +790,17 @@ class AssessmentWorkflowService
     public function createReassessment(Assessment $assessment, array $payload, User $user): Reassessment
     {
         $preview = $this->previewReassessment($assessment, $payload);
+        $currentYear = (int) now()->year;
+        $currentQuarter = (int) ceil(now()->month / 3);
+        if ($preview['effective_year'] < $currentYear
+            || $preview['effective_year'] > 2099
+            || $preview['effective_quarter'] < 1
+            || $preview['effective_quarter'] > 4
+            || ($preview['effective_year'] === $currentYear && $preview['effective_quarter'] < $currentQuarter)) {
+            throw ValidationException::withMessages([
+                'effective_year' => 'Declaration changes must be effective in the current or a future tax period.',
+            ]);
+        }
 
         return DB::transaction(function () use ($assessment, $payload, $preview, $user) {
             $reassessment = Reassessment::create([
@@ -808,12 +821,36 @@ class AssessmentWorkflowService
                 'created_by' => $user->id,
             ]);
 
+            if ($assessment->taxDeclaration) {
+                DeclarationChange::query()->create([
+                    'tax_declaration_id' => $assessment->taxDeclaration->id,
+                    'reassessment_id' => $reassessment->id,
+                    'effective_year' => $reassessment->effective_year,
+                    'effective_quarter' => $reassessment->effective_quarter,
+                    'change_type' => $reassessment->reassessment_type,
+                    'status' => 'Pending',
+                    'reason' => $reassessment->reason,
+                    'previous_market_value' => $reassessment->previous_market_value,
+                    'new_market_value' => $reassessment->new_market_value,
+                    'previous_assessed_value' => $reassessment->previous_assessed_value,
+                    'new_assessed_value' => $reassessment->new_assessed_value,
+                    'requested_by' => $user->id,
+                ]);
+            }
+
             $this->recordHistory(
                 $assessment,
                 $assessment->status,
                 $assessment->status,
                 $user,
                 "Reassessment requested: {$reassessment->reassessment_type} of {$reassessment->adjustment_pct}% ({$reassessment->reason})"
+            );
+            $this->notifications->notifyRole(
+                UserRole::MunicipalAssessor,
+                'Declaration change awaiting review',
+                "A {$reassessment->reassessment_type} declaration change for TD {$assessment->taxDeclaration?->td_number} is awaiting review for tax year {$reassessment->effective_year}.",
+                'declaration_change_pending',
+                '/assessor/assessments'
             );
 
             return $reassessment->fresh(['creator', 'approver', 'assessment']);
@@ -847,8 +884,6 @@ class AssessmentWorkflowService
             // Update assessment overall values
             $assessment->total_market_value = $reassessment->new_market_value;
             $assessment->total_assessed_value = $reassessment->new_assessed_value;
-            $assessment->effective_year = $reassessment->effective_year;
-            $assessment->effective_quarter = $reassessment->effective_quarter;
             $assessment->save();
 
             // If Tax Declaration exists, update its values
@@ -865,6 +900,19 @@ class AssessmentWorkflowService
                 'approved_at' => now(),
                 'remarks' => $remarks ?: $reassessment->remarks,
             ]);
+            $effectivePeriodHasStarted = (int) $reassessment->effective_year < now()->year
+                || ((int) $reassessment->effective_year === now()->year
+                    && (int) $reassessment->effective_quarter <= (int) ceil(now()->month / 3));
+            $changeStatus = $effectivePeriodHasStarted ? 'Applied' : 'Scheduled';
+            DeclarationChange::query()
+                ->where('reassessment_id', $reassessment->id)
+                ->update([
+                    'status' => $changeStatus,
+                    'reviewed_by' => $assessor->id,
+                    'reviewed_at' => now(),
+                    'applied_at' => $changeStatus === 'Applied' ? now() : null,
+                    'review_remarks' => $remarks,
+                ]);
 
             $this->recordHistory(
                 $assessment,
@@ -872,6 +920,13 @@ class AssessmentWorkflowService
                 $assessment->status,
                 $assessor,
                 "Reassessment approved & applied: {$reassessment->reassessment_type} of {$reassessment->adjustment_pct}%. MV updated to ₱" . number_format((float)$reassessment->new_market_value, 2)
+            );
+            $this->notifications->notifyTaxpayer(
+                $assessment->application?->taxpayer_id,
+                'Property declaration change approved',
+                "Your declaration change for TD {$assessment->taxDeclaration?->td_number} has been approved for tax year {$reassessment->effective_year}.",
+                'declaration_change_approved',
+                '/taxpayer/portal'
             );
 
             return $reassessment->fresh(['creator', 'approver', 'assessment']);
@@ -896,6 +951,21 @@ class AssessmentWorkflowService
                 'approved_at' => now(),
                 'remarks' => $reason,
             ]);
+            DeclarationChange::query()
+                ->where('reassessment_id', $reassessment->id)
+                ->update([
+                    'status' => 'Rejected',
+                    'reviewed_by' => $assessor->id,
+                    'reviewed_at' => now(),
+                    'review_remarks' => $reason,
+                ]);
+            $this->notifications->notifyTaxpayer(
+                $reassessment->application?->taxpayer_id,
+                'Property declaration change rejected',
+                "Your declaration change request for tax year {$reassessment->effective_year} was rejected. Reason: {$reason}",
+                'declaration_change_rejected',
+                '/taxpayer/portal'
+            );
 
             $this->recordHistory(
                 $reassessment->assessment,

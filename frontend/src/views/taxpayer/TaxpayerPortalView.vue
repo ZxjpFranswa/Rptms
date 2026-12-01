@@ -1,7 +1,7 @@
 <template>
-  <div class="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
+  <div class="p-3 sm:p-6 space-y-5 sm:space-y-6 max-w-7xl mx-auto">
     <!-- Welcome Header / Taxpayer Banner -->
-    <div class="bg-gradient-to-r from-primary-800 to-primary-900 rounded-2xl shadow-md p-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div class="bg-gradient-to-r from-primary-800 to-primary-900 rounded-2xl shadow-md p-4 sm:p-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div>
         <div class="flex items-center gap-2">
           <span class="px-2.5 py-0.5 bg-primary-700/80 text-primary-200 text-xs font-semibold rounded-full uppercase">
@@ -32,24 +32,29 @@
       </div>
 
       <!-- Outstanding Balance Highlight -->
-      <div class="bg-white/10 backdrop-blur border border-white/20 rounded-xl p-4 text-right flex-shrink-0">
-        <span class="text-xs text-primary-200 uppercase tracking-wider block">Total Amount to be Paid</span>
-        <p class="text-3xl font-extrabold text-white mt-1">
+      <div class="bg-white/10 backdrop-blur border border-white/20 rounded-xl p-4 w-full md:w-auto text-left md:text-right">
+        <span class="text-xs text-primary-200 uppercase tracking-wider block">Total Amount to be Paid After Discounts</span>
+        <p class="text-2xl sm:text-3xl font-extrabold text-white mt-1">
           ₱{{ formatCurrency(duesData?.total_outstanding || 0) }}
         </p>
-        <span class="text-[11px] text-primary-300 block mt-0.5">Across all registered declarations</span>
+        <span class="text-[11px] text-primary-300 block mt-0.5">
+          Before discounts: ₱{{ formatCurrency(duesData?.total_outstanding_before_discounts || 0) }}
+        </span>
+        <span class="text-[11px] text-primary-300 block">
+          Estimated discounts: ₱{{ formatCurrency(duesData?.estimated_discount_total || 0) }} across all declarations
+        </span>
       </div>
     </div>
 
     <!-- Portal Navigation Tabs -->
     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-2 sm:p-4">
-      <div class="flex flex-wrap gap-2">
+      <div class="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
         <button
           v-for="tab in portalTabs"
           :key="tab.id"
           @click="activeTab = tab.id"
           :class="[
-            'px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition flex items-center gap-2',
+            'min-w-0 justify-center px-2.5 sm:px-4 py-2 text-xs sm:text-sm text-center font-semibold rounded-lg transition flex items-center gap-2',
             activeTab === tab.id
               ? 'bg-primary-600 text-white shadow-sm'
               : 'text-gray-600 hover:bg-gray-100'
@@ -116,33 +121,127 @@
               </span>
             </div>
 
-            <div class="grid grid-cols-2 gap-3 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div class="bg-gray-50 p-2.5 rounded-lg">
                 <span class="text-gray-500 block">Total Assessed Value</span>
                 <strong class="text-gray-900 text-sm">₱{{ formatCurrency(prop.total_assessed_value) }}</strong>
               </div>
               <div class="bg-gray-50 p-2.5 rounded-lg">
-                <span class="text-gray-500 block">Amount to be Paid</span>
+                <span class="text-gray-500 block">Amount to be Paid After Discount</span>
                 <strong class="text-gray-900 text-sm" :class="(prop.total_due ?? prop.outstanding_balance) > 0 ? 'text-amber-700' : 'text-emerald-700'">
                   ₱{{ formatCurrency(prop.total_due ?? prop.outstanding_balance ?? prop.outstanding_principal) }}
                 </strong>
+                <span v-if="prop.estimated_discount_total > 0" class="text-[10px] text-emerald-700 block mt-0.5">
+                  Estimated discount: ₱{{ formatCurrency(prop.estimated_discount_total) }}
+                </span>
                 <span v-if="prop.active_soa" class="text-[10px] text-blue-700 block mt-0.5 font-medium">As per {{ prop.active_soa.soa_no }}</span>
                 <span v-else-if="(prop.total_due ?? prop.outstanding_balance) > 0" class="text-[10px] text-gray-500 block mt-0.5">As per Tax Bill</span>
               </div>
             </div>
 
             <!-- Active Statement If Any -->
-            <div v-if="prop.active_soa" class="bg-blue-50/70 border border-blue-200 rounded-lg p-3 text-xs text-blue-900 flex items-center justify-between">
+            <div v-if="prop.active_soa" class="bg-blue-50/70 border border-blue-200 rounded-lg p-3 text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <span class="font-bold">Active SOA: {{ prop.active_soa.soa_no }}</span>
-                <span class="block text-blue-700 text-[11px]">Due: ₱{{ formatCurrency(prop.active_soa.total_amount_due) }}</span>
+                <span class="block text-blue-700 text-[11px]">Due after estimated discount: ₱{{ formatCurrency(prop.active_soa.estimated_amount_due) }}</span>
+                <span v-if="prop.active_soa.estimated_discount_total > 0" class="block text-emerald-700 text-[10px]">
+                  Estimated discount: ₱{{ formatCurrency(prop.active_soa.estimated_discount_total) }}
+                </span>
               </div>
               <button
                 @click="openSoaModal(prop.active_soa.id)"
-                class="px-2.5 py-1 text-xs font-semibold bg-white text-blue-700 border border-blue-300 rounded shadow-sm hover:bg-blue-50"
+                class="w-full sm:w-auto px-2.5 py-2 sm:py-1 text-xs font-semibold bg-white text-blue-700 border border-blue-300 rounded shadow-sm hover:bg-blue-50"
               >
                 View Statement
               </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="text-xs font-medium text-gray-700">
+                Calculate through tax year
+                <select
+                  :value="estimateYearFor(prop.tax_declaration_id)"
+                  @change="setEstimateYear(prop.tax_declaration_id, Number(($event.target as HTMLSelectElement).value))"
+                  class="mt-1 w-full px-2.5 py-2 border border-gray-300 rounded-lg bg-white text-gray-900"
+                >
+                  <option v-for="year in advanceEstimateYears" :key="year" :value="year">{{ year }}</option>
+                </select>
+              </label>
+              <label class="text-xs font-medium text-gray-700">
+                Through quarter
+                <select
+                  :value="estimateQuarterFor(prop.tax_declaration_id)"
+                  @change="setEstimateQuarter(prop.tax_declaration_id, Number(($event.target as HTMLSelectElement).value))"
+                  class="mt-1 w-full px-2.5 py-2 border border-gray-300 rounded-lg bg-white text-gray-900"
+                >
+                  <option
+                    v-for="quarter in [1, 2, 3, 4]"
+                    :key="quarter"
+                    :value="quarter"
+                    :disabled="estimateYearFor(prop.tax_declaration_id) === estimateCurrentYear && quarter < estimateCurrentQuarter"
+                  >
+                    Q{{ quarter }}
+                  </option>
+                </select>
+              </label>
+            </div>
+
+            <button
+              type="button"
+              :disabled="estimateLoadingId === prop.tax_declaration_id"
+              @click="loadAdvanceEstimate(prop.tax_declaration_id)"
+              class="w-full px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg disabled:opacity-50"
+            >
+              {{ estimateLoadingId === prop.tax_declaration_id ? 'Calculating estimate…' : `Estimate total through ${estimateYearFor(prop.tax_declaration_id)} Q${estimateQuarterFor(prop.tax_declaration_id)}` }}
+            </button>
+
+            <p v-if="estimateErrors[prop.tax_declaration_id]" class="text-xs text-red-700">
+              {{ estimateErrors[prop.tax_declaration_id] }}
+            </p>
+
+            <div v-if="advanceEstimates[prop.tax_declaration_id]" class="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 space-y-2">
+              <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                <div>
+                  <p class="text-xs font-bold text-emerald-900">Estimated total payable</p>
+                  <p class="text-[11px] text-emerald-800">Includes overdue balances and unpaid installments through {{ advanceEstimates[prop.tax_declaration_id].target_year }} Q{{ advanceEstimates[prop.tax_declaration_id].target_quarter }}.</p>
+                </div>
+                <strong class="text-sm text-emerald-900 sm:whitespace-nowrap">
+                  ₱{{ formatCurrency(advanceEstimates[prop.tax_declaration_id].total_payable) }}
+                </strong>
+              </div>
+              <div class="grid grid-cols-2 gap-2 text-[11px] text-gray-700">
+                <span>Overdue balance</span>
+                <strong class="text-right">₱{{ formatCurrency(advanceEstimates[prop.tax_declaration_id].overdue_balance) }}</strong>
+                <span>Estimated discount</span>
+                <strong class="text-right">₱{{ formatCurrency(advanceEstimates[prop.tax_declaration_id].discount_total) }}</strong>
+              </div>
+              <div class="overflow-x-auto border-t border-emerald-200 pt-2">
+                <table class="min-w-[620px] w-full text-[11px]">
+                  <thead class="text-left text-emerald-900">
+                    <tr>
+                      <th class="py-1">Tax year</th>
+                      <th class="py-1">Status</th>
+                      <th class="py-1">Through</th>
+                      <th class="py-1 text-right">Principal</th>
+                      <th class="py-1 text-right">Penalty</th>
+                      <th class="py-1 text-right">Discount</th>
+                      <th class="py-1 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-emerald-100 text-gray-700">
+                    <tr v-for="year in advanceEstimates[prop.tax_declaration_id].years" :key="year.taxable_year">
+                      <td class="py-1">{{ year.taxable_year }}</td>
+                      <td class="py-1">{{ year.status }}</td>
+                      <td class="py-1">Q{{ year.through_quarter }}</td>
+                      <td class="py-1 text-right">₱{{ formatCurrency(year.principal) }}</td>
+                      <td class="py-1 text-right">₱{{ formatCurrency(year.penalty) }}</td>
+                      <td class="py-1 text-right">₱{{ formatCurrency(year.discount) }}</td>
+                      <td class="py-1 text-right font-semibold">₱{{ formatCurrency(year.total) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="text-[10px] text-gray-500">Estimate as of {{ formatDate(advanceEstimates[prop.tax_declaration_id].as_of_date) }}. Final amount is subject to an issued Statement of Account.</p>
             </div>
           </div>
         </div>
@@ -185,14 +284,14 @@
                 </p>
               </div>
 
-              <div class="text-right">
+              <div class="text-left sm:text-right">
                 <span class="text-xs text-gray-500 block">Total Annual Tax Due</span>
                 <span class="text-base font-bold text-gray-900">₱{{ formatCurrency(b.total_tax) }}</span>
               </div>
             </div>
 
             <!-- Installment Cards -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
+            <div class="grid grid-cols-1 min-[400px]:grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
               <div
                 v-for="inst in b.installments"
                 :key="inst.id"
@@ -225,11 +324,11 @@
           </div>
 
           <!-- Pagination for Bills -->
-          <div class="p-3 border-t border-gray-200 flex items-center justify-between">
+          <div class="p-3 border-t border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p class="text-xs text-gray-500">
               Showing page {{ billCurrentPage }} of {{ billTotalPages }} ({{ bills.length }} total tax bills, 10 per page)
             </p>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <button
                 :disabled="billCurrentPage <= 1"
                 @click="billCurrentPage--"
@@ -265,7 +364,7 @@
         </div>
 
         <div v-else class="overflow-x-auto">
-          <table class="w-full text-left text-xs border-collapse">
+          <table class="min-w-[820px] w-full text-left text-xs border-collapse">
             <thead>
               <tr class="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200 uppercase">
                 <th class="py-2.5 px-4">SOA Number</th>
@@ -310,11 +409,11 @@
         </div>
 
         <!-- Pagination for SOAs -->
-        <div class="p-3 border-t border-gray-200 flex items-center justify-between">
+        <div class="p-3 border-t border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p class="text-xs text-gray-500">
             Showing page {{ soaCurrentPage }} of {{ soaTotalPages }} ({{ activeSoasList.length }} total statements, 10 per page)
           </p>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               :disabled="soaCurrentPage <= 1"
               @click="soaCurrentPage--"
@@ -349,7 +448,7 @@
         </div>
 
         <div v-else class="overflow-x-auto">
-          <table class="w-full text-left text-xs border-collapse">
+          <table class="min-w-[760px] w-full text-left text-xs border-collapse">
             <thead>
               <tr class="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200 uppercase">
                 <th class="py-2.5 px-4">Payment Date</th>
@@ -383,11 +482,11 @@
         </div>
 
         <!-- Pagination for Payments -->
-        <div class="p-3 border-t border-gray-200 flex items-center justify-between">
+        <div class="p-3 border-t border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p class="text-xs text-gray-500">
             Showing page {{ paymentCurrentPage }} of {{ paymentTotalPages }} ({{ payments.length }} total payments, 10 per page)
           </p>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               :disabled="paymentCurrentPage <= 1"
               @click="paymentCurrentPage--"
@@ -434,6 +533,8 @@ import {
   fetchMyBills,
   fetchMySoas,
   fetchMyPayments,
+  fetchAdvancePaymentEstimate,
+  type AdvancePaymentEstimate,
   type TaxBillData,
   type StatementOfAccountData,
   type PaymentData,
@@ -455,6 +556,14 @@ const pageSize = 10
 
 const duesData = ref<any>(null)
 const loadingDues = ref(false)
+const advanceEstimates = ref<Record<string, AdvancePaymentEstimate>>({})
+const estimateErrors = ref<Record<string, string>>({})
+const estimateLoadingId = ref<string | null>(null)
+const estimateCurrentYear = new Date().getFullYear()
+const estimateCurrentQuarter = Math.ceil((new Date().getMonth() + 1) / 3)
+const advanceEstimateYears = [0, 1, 2, 3].map(offset => estimateCurrentYear + offset)
+const selectedEstimateYears = ref<Record<string, number>>({})
+const selectedEstimateQuarters = ref<Record<string, number>>({})
 
 const bills = ref<TaxBillData[]>([])
 const loadingBills = ref(false)
@@ -525,6 +634,45 @@ const openReceiptModal = (p: PaymentData) => {
 const openSoaModal = (id: string) => {
   viewingSoaId.value = id
   showSoaModal.value = true
+}
+
+const estimateYearFor = (taxDeclarationId: string) =>
+  selectedEstimateYears.value[taxDeclarationId] ?? estimateCurrentYear + 3
+
+const estimateQuarterFor = (taxDeclarationId: string) =>
+  selectedEstimateQuarters.value[taxDeclarationId] ?? 4
+
+const setEstimateYear = (taxDeclarationId: string, year: number) => {
+  selectedEstimateYears.value = { ...selectedEstimateYears.value, [taxDeclarationId]: year }
+  if (year === estimateCurrentYear && estimateQuarterFor(taxDeclarationId) < estimateCurrentQuarter) {
+    setEstimateQuarter(taxDeclarationId, estimateCurrentQuarter)
+  }
+}
+
+const setEstimateQuarter = (taxDeclarationId: string, quarter: number) => {
+  selectedEstimateQuarters.value = { ...selectedEstimateQuarters.value, [taxDeclarationId]: quarter }
+}
+
+const loadAdvanceEstimate = async (taxDeclarationId: string) => {
+  estimateLoadingId.value = taxDeclarationId
+  estimateErrors.value = { ...estimateErrors.value, [taxDeclarationId]: '' }
+  try {
+    advanceEstimates.value = {
+      ...advanceEstimates.value,
+      [taxDeclarationId]: await fetchAdvancePaymentEstimate(
+        taxDeclarationId,
+        estimateYearFor(taxDeclarationId),
+        estimateQuarterFor(taxDeclarationId),
+      ),
+    }
+  } catch (error: any) {
+    estimateErrors.value = {
+      ...estimateErrors.value,
+      [taxDeclarationId]: error?.response?.data?.message || 'Unable to calculate the advance payment estimate.',
+    }
+  } finally {
+    estimateLoadingId.value = null
+  }
 }
 
 const formatCurrency = (val?: number) => {

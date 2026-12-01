@@ -18,6 +18,7 @@ class SoaItem extends Model
         'statement_of_account_id',
         'tax_bill_installment_id',
         'taxable_year',
+        'billing_rate_version_id',
         'quarter',
         'due_date',
         'basic_balance',
@@ -25,6 +26,7 @@ class SoaItem extends Model
         'principal_balance',
         'months_late',
         'penalty_rate_pct',
+        'monthly_penalty_rate_pct',
         'computed_penalty',
         'penalty_amount',
         'adjustment_reason',
@@ -41,6 +43,7 @@ class SoaItem extends Model
             'principal_balance' => 'decimal:2',
             'months_late' => 'integer',
             'penalty_rate_pct' => 'decimal:3',
+            'monthly_penalty_rate_pct' => 'decimal:3',
             'computed_penalty' => 'decimal:2',
             'penalty_amount' => 'decimal:2',
         ];
@@ -54,5 +57,10 @@ class SoaItem extends Model
     public function installment(): BelongsTo
     {
         return $this->belongsTo(TaxBillInstallment::class, 'tax_bill_installment_id');
+    }
+
+    public function billingRateVersion(): BelongsTo
+    {
+        return $this->belongsTo(BillingRateVersion::class);
     }
 }

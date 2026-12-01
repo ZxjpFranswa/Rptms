@@ -536,8 +536,21 @@ class AssessmentController extends Controller
      */
     public function reassessments(Application $application): JsonResponse
     {
+        $currentQuarter = (int) ceil(now()->month / 3);
+        \App\Models\DeclarationChange::query()
+            ->where('status', 'Scheduled')
+            ->where('effective_year', '<=', now()->year)
+            ->where(function ($query) use ($currentQuarter) {
+                $query->where('effective_year', '<', now()->year)
+                    ->orWhere(function ($currentYearQuery) use ($currentQuarter) {
+                        $currentYearQuery->where('effective_year', now()->year)
+                            ->where('effective_quarter', '<=', $currentQuarter);
+                    });
+            })
+            ->update(['status' => 'Applied', 'applied_at' => now()]);
+
         $reassessments = $application->reassessments()
-            ->with(['creator:id,full_name', 'approver:id,full_name'])
+            ->with(['creator:id,full_name', 'approver:id,full_name', 'declarationChange'])
             ->orderByDesc('created_at')
             ->get();
 
