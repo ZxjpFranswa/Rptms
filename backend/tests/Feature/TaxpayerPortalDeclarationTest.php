@@ -218,13 +218,15 @@ class TaxpayerPortalDeclarationTest extends TestCase
                 ->exists()
         );
 
-        // 5. Assessment Clerk flags blurry Title doc during Pending_Intake and returns to Taxpayer
+        // 5. Assessment Clerk inspects online documents during Pending_Intake, verifies clean ones, flags blurry Title, and returns to Taxpayer
         Sanctum::actingAs($this->clerk);
 
-        // Clerk cannot mark Verified (only Municipal Assessor can verify)
-        $this->patchJson("/api/applications/{$appId}/documents/Title", [
+        // Clerk can verify clean online documents during Pending_Intake
+        $this->patchJson("/api/applications/{$appId}/documents/Survey%20Plan", [
             'uploadStatus' => 'Verified',
-        ])->assertStatus(422);
+            'reviewRemarks' => 'Clear approved survey plan.',
+        ])->assertOk()
+            ->assertJsonPath('uploadStatus', 'Verified');
 
         // Clerk flags Title as Rejected with reason
         $this->patchJson("/api/applications/{$appId}/documents/Title", [
@@ -263,29 +265,41 @@ class TaxpayerPortalDeclarationTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
 
-        // 7. Assessment Clerk completes Prior Record Check and forwards to Assessor (Under_Review)
+        // 7. Assessment Clerk completes Prior Record Check, encodes yearBuilt & BLGF PIN, verifies all docs, syncs appraisal & forwards to Assessor (Under_Review)
         Sanctum::actingAs($this->clerk);
         $this->patchJson("/api/applications/{$appId}", [
             'priorRecordSearchConfirmed' => true,
+            'property' => [
+                'pin' => '026-20-0010-001-01',
+            ],
+            'technical' => [
+                'yearBuilt' => 2019,
+            ],
         ])->assertOk();
+        $this->postJson("/api/applications/{$appId}/documents/verify-all")->assertOk();
+        $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
 
         $this->postJson("/api/applications/{$appId}/submit")
             ->assertOk()
-            ->assertJsonPath('status', ApplicationStatus::UnderReview->value);
+            ->assertJsonPath('status', ApplicationStatus::UnderReview->value)
+            ->assertJsonPath('verificationStatus', 'Verified');
 
-        // 8. Municipal Assessor verifies all required docs and approves -> Active
+        // 8. Municipal Assessor reviews by exception and approves + issues Tax Declaration in one step
         Sanctum::actingAs($this->assessor);
-        foreach (['Title', 'Survey Plan', 'Building Plans', 'Construction Specifications'] as $docType) {
-            $this->patchJson("/api/applications/{$appId}/documents/".rawurlencode($docType), [
-                'uploadStatus' => 'Verified',
-            ])->assertOk();
-        }
-
-        $this->postJson("/api/applications/{$appId}/approve", [
+        $approvedRes = $this->postJson("/api/applications/{$appId}/approve", [
             'pin' => '026-20-0010-001-01',
             'remarks' => 'Verified and approved online submission.',
         ])->assertOk()
             ->assertJsonPath('status', ApplicationStatus::Active->value)
-            ->assertJsonPath('propertyRecord.pin', '026-20-0010-001-01');
+            ->assertJsonPath('propertyRecord.pin', '026-20-0010-001-01')
+            ->assertJsonPath('assessmentSummary.status', 'Authorized');
+
+        $this->assertNotEmpty($approvedRes->json('assessmentSummary.tdNumber'));
+
+        // 9. Taxpayer Portal reflects the issued Tax Declaration number
+        Sanctum::actingAs($this->taxpayerUserA);
+        $this->getJson("/api/portal/declarations/{$appId}")
+            ->assertOk()
+            ->assertJsonPath('assessmentSummary.tdNumber', $approvedRes->json('assessmentSummary.tdNumber'));
     }
 }

@@ -99,7 +99,7 @@
           <div class="space-y-1">
             <div class="flex items-center gap-2 flex-wrap">
               <p class="text-sm font-bold text-indigo-950 dark:text-indigo-200">
-                Automated Pre-Intake Screening — Online Taxpayer Submission
+                Online Documents Received — Clerk Intake, Verification &amp; Appraisal
               </p>
               <span
                 v-if="intakeScreening"
@@ -114,17 +114,17 @@
               >
                 {{
                   intakeScreening.verdict === 'ready'
-                    ? `Ready (${intakeScreening.score}%)`
+                    ? `Ready for Assessor (${intakeScreening.score}%)`
                     : intakeScreening.verdict === 'needs_review'
-                      ? `Needs Quick Review (${intakeScreening.score}%)`
-                      : `Blocked (${intakeScreening.score}%)`
+                      ? `Pending Clerk Encoding & Appraisal (${intakeScreening.score}%)`
+                      : `Action Needed (${intakeScreening.score}%)`
                 }}
               </span>
             </div>
             <p class="text-xs sm:text-sm text-indigo-900 dark:text-indigo-200">
               {{
                 intakeScreening?.summary ||
-                  'Running automated duplicate, checklist, and file integrity checks...'
+                  'Verify the taxpayer’s uploaded documents, encode property details & BLGF PIN, and complete the Appraisal draft in the Registration Wizard before forwarding to the Municipal Assessor.'
               }}
             </p>
             <p v-if="flaggedDocCount > 0" class="text-xs font-semibold text-red-700 dark:text-red-300">
@@ -135,18 +135,26 @@
           <div class="flex flex-wrap gap-2 flex-shrink-0">
             <button
               type="button"
-              :disabled="fastTracking || intakeScreening?.verdict === 'blocked'"
+              class="px-4 py-2 text-xs font-bold text-white bg-primary-700 hover:bg-primary-800 rounded-lg shadow-sm transition"
+              @click="goToEdit(property)"
+            >
+              Open in Registration &amp; Appraisal Wizard →
+            </button>
+            <button
+              v-if="intakeScreening?.canFastTrack"
+              type="button"
+              :disabled="fastTracking"
               class="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg shadow-sm transition"
               @click="handleFastTrack"
             >
-              {{ fastTracking ? 'Fast-Tracking...' : '⚡ 1-Click Fast-Track to Assessor' }}
+              {{ fastTracking ? 'Forwarding...' : 'Forward Complete Packet to Assessor' }}
             </button>
             <button
               type="button"
               class="px-3.5 py-2 text-xs font-semibold text-indigo-900 dark:text-indigo-100 bg-white dark:bg-gray-800 border border-indigo-300 dark:border-indigo-700 hover:bg-indigo-100/60 rounded-lg transition"
               @click="activeTab = 4"
             >
-              Inspect Documents
+              Verify Documents
             </button>
             <button
               type="button"
@@ -259,11 +267,18 @@
       >
         <div>
           <p class="text-sm font-bold text-emerald-950 dark:text-emerald-200">
-            Official Property Master Record Established — Ready for Appraisal &amp; Assessment
+            {{
+              property.assessmentSummary?.tdNumber
+                ? `Official Property Master Record & Tax Declaration Issued — ${property.assessmentSummary.tdNumber}`
+                : 'Official Property Master Record Established — Ready for Appraisal & Assessment'
+            }}
           </p>
           <p class="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
             PIN: {{ property.propertyRecord?.pin || property.property?.pin || '—' }} ·
-            Taxability: {{ property.propertyRecord?.taxabilityStatus || 'Taxable' }} ·
+            Taxability: {{ property.propertyRecord?.taxabilityStatus || property.assessmentSummary?.taxabilityStatus || 'Taxable' }} ·
+            <template v-if="property.assessmentSummary?.totalAssessedValue != null">
+              AV: ₱{{ Number(property.assessmentSummary.totalAssessedValue).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }} ·
+            </template>
             Approved by {{ property.reviewedByName || 'Municipal Assessor' }}
           </p>
         </div>
@@ -278,9 +293,45 @@
             :to="{ path: '/clerk/assessments', query: { applicationId: property.id } }"
             class="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap transition"
           >
-            Open Appraisal &amp; Assessment →
+            {{ property.assessmentSummary?.tdNumber ? 'View Tax Declaration & Appraisal →' : 'Open Appraisal & Assessment →' }}
           </router-link>
         </div>
+      </div>
+
+      <!-- Appraisal & Valuation Summary Strip (for in-progress or reviewed packets) -->
+      <div
+        v-if="property.assessmentSummary && property.status !== 'Active'"
+        class="p-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
+        <div class="space-y-0.5">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
+              Linked Appraisal &amp; Valuation
+            </span>
+            <StatusBadge :status="property.assessmentSummary.status" />
+            <span class="text-xs text-gray-500 dark:text-gray-400">
+              {{ property.assessmentSummary.itemsCount ?? 0 }} item(s) · {{ property.assessmentSummary.taxabilityStatus || 'Taxable' }}
+            </span>
+          </div>
+          <p class="text-xs text-gray-700 dark:text-gray-300">
+            Market Value:
+            <strong class="font-mono text-gray-900 dark:text-white">
+              ₱{{ Number(property.assessmentSummary.totalMarketValue ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+            </strong>
+            · Assessed Value:
+            <strong class="font-mono text-emerald-700 dark:text-emerald-400">
+              ₱{{ Number(property.assessmentSummary.totalAssessedValue ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+            </strong>
+          </p>
+        </div>
+        <button
+          v-if="['Draft', 'Pending_Intake', 'Returned'].includes(property.status)"
+          type="button"
+          class="px-3.5 py-2 text-xs font-semibold text-primary-800 dark:text-primary-200 bg-primary-50 dark:bg-primary-900/30 border border-primary-200 dark:border-primary-800 hover:bg-primary-100 rounded-lg whitespace-nowrap transition"
+          @click="router.push({ name: 'NewRegistration', query: { edit: property.id, step: '5' } })"
+        >
+          Edit Appraisal in Wizard →
+        </button>
       </div>
 
       <!-- Tabbed Card -->
@@ -392,8 +443,40 @@
             >
               <p class="text-xs font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
                 Building / Improvement Information
+                <template v-if="effectiveBuildingCount > 0">
+                  ({{ effectiveBuildingCount }} declared)
+                </template>
               </p>
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div v-if="property.technical?.buildings?.length" class="space-y-3">
+                <div
+                  v-for="(bldg, bIdx) in property.technical.buildings"
+                  :key="bIdx"
+                  class="p-4 rounded-xl border border-purple-200 dark:border-purple-800/70 bg-purple-50/30 dark:bg-purple-950/20 space-y-3"
+                >
+                  <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200">
+                    BUILDING #{{ bIdx + 1 }}
+                  </span>
+                  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    <InfoField label="Classification" :value="bldg.classification || property.property?.landClassification" />
+                    <InfoField label="Actual Use" :value="bldg.actualUse || property.property?.actualUse" />
+                    <InfoField label="Structural Type" :value="bldg.structuralType" />
+                    <InfoField
+                      label="Total Floor Area (all storeys)"
+                      :value="bldg.buildingArea ? `${bldg.buildingArea} sq.m` : ''"
+                    />
+                    <InfoField label="Number of Storeys" :value="bldg.floors != null && bldg.floors !== '' ? String(bldg.floors) : ''" />
+                    <InfoField
+                      label="Year Built"
+                      :value="
+                        bldg.yearBuilt
+                          ? `${bldg.yearBuilt} (Age: ${Math.max(0, new Date().getFullYear() - Number(bldg.yearBuilt))} yr${Math.max(0, new Date().getFullYear() - Number(bldg.yearBuilt)) === 1 ? '' : 's'})`
+                          : ''
+                      "
+                    />
+                  </div>
+                </div>
+              </div>
+              <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 <InfoField label="Classification" :value="property.technical?.buildingClassification || property.property?.landClassification" />
                 <InfoField label="Actual Use" :value="property.technical?.buildingActualUse || property.property?.actualUse" />
                 <InfoField label="Structural Type" :value="property.technical?.buildingType" />
@@ -414,13 +497,13 @@
             </div>
 
             <div
-              v-if="property.technical?.plantsTrees?.length"
+              v-if="effectivePlantsTreesCount > 0"
               class="pt-5 border-t border-gray-200 dark:border-gray-700 space-y-3"
             >
               <p class="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-400">
-                Plants / Trees ({{ property.technical.plantsTrees.length }})
+                Plants / Trees ({{ effectivePlantsTreesCount }} declared)
               </p>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div v-if="property.technical?.plantsTrees?.length" class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div
                   v-for="(plant, idx) in property.technical.plantsTrees"
                   :key="idx"
@@ -440,6 +523,9 @@
                   </p>
                 </div>
               </div>
+              <p v-else class="text-xs text-gray-500 dark:text-gray-400">
+                Taxpayer declared {{ effectivePlantsTreesCount }} plant / tree group{{ effectivePlantsTreesCount === 1 ? '' : 's' }}. Open the registration wizard during intake to encode species, age, and quantity details.
+              </p>
             </div>
 
             <div class="pt-6 border-t border-gray-200 dark:border-gray-700">
@@ -457,30 +543,45 @@
                 Required documents:
                 <strong class="text-gray-900 dark:text-white">{{ requiredList.join(', ') }}</strong>
               </p>
-              <button
-                v-if="canUploadDocs"
-                type="button"
-                class="text-sm font-semibold text-primary-700 dark:text-primary-400 hover:underline"
-                @click="openUploadModal(property)"
-              >
-                Upload / Replace Documents
-              </button>
+              <div class="flex items-center gap-3 flex-wrap">
+                <button
+                  v-if="canClerkVerifyDocs && unverifiedUploadedCount > 0"
+                  type="button"
+                  :disabled="verifyingAllDocs"
+                  class="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg transition"
+                  @click="handleVerifyAllDocuments"
+                >
+                  {{ verifyingAllDocs ? 'Verifying...' : `✓ Verify All Uploaded (${unverifiedUploadedCount})` }}
+                </button>
+                <button
+                  v-if="canUploadDocs"
+                  type="button"
+                  class="text-sm font-semibold text-primary-700 dark:text-primary-400 hover:underline"
+                  @click="openUploadModal(property)"
+                >
+                  Upload / Replace Documents
+                </button>
+              </div>
             </div>
             <p
-              v-if="property.status === 'Pending_Intake'"
+              v-if="canClerkVerifyDocs"
               class="text-xs text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-lg px-3.5 py-2.5"
             >
-              <strong>Clerk Intake Check:</strong> Preview each uploaded document below. If a scan is blurred, incomplete, or mismatched, click <strong>Flag for Replacement</strong> with a specific reason, then click <strong>Return to Taxpayer</strong> below. Final document verification remains with the Municipal Assessor.
+              <strong>Clerk Document Verification:</strong> Preview each uploaded document and click <strong>Verify</strong> once confirmed authentic and complete, or click <strong>Flag</strong> with a specific reason to request a clearer replacement. Counter uploads by Assessment Clerks are automatically marked Verified.
             </p>
             <DocumentRow
               v-for="doc in visibleDocuments"
               :key="doc.type"
               :document="doc"
               :title-type="property.property?.titleType"
-              :show-flag-only="property.status === 'Pending_Intake'"
+              :building-count="effectiveBuildingCount"
+              :plants-trees-count="effectivePlantsTreesCount"
+              :show-verify="canClerkVerifyDocs"
+              reject-label="Flag"
               :busy="flaggingDocType === doc.type"
               :required="requiredList.includes(doc.type)"
               @view="onViewDocument"
+              @verify="handleVerifyDocument"
               @reject="flagDocTarget = $event"
             />
           </div>
@@ -529,15 +630,15 @@
           class="px-5 py-2.5 bg-primary-700 hover:bg-primary-800 text-white text-sm font-semibold rounded-lg transition"
           @click="goToEdit(property)"
         >
-          Review Intake in Wizard
+          Open in Registration &amp; Appraisal Wizard
         </button>
         <button
-          v-if="property.status === 'Pending_Intake'"
+          v-if="property.status === 'Pending_Intake' && intakeScreening?.canFastTrack"
           type="button"
           class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition"
           @click="openSubmitConfirm(property)"
         >
-          Forward to Assessor
+          Forward Complete Packet to Assessor
         </button>
         <button
           v-if="property.status === 'Pending_Intake'"
@@ -644,7 +745,7 @@ import {
   type ArchivedNoticeItem,
   type IntakeScreeningResult,
 } from '@/services/applicationsApi'
-import { verifyDocumentApi } from '@/services/documentsApi'
+import { verifyAllDocumentsApi, verifyDocumentApi } from '@/services/documentsApi'
 import InfoField from '@/components/review/InfoField.vue'
 import DocumentRow from '@/components/review/DocumentRow.vue'
 import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
@@ -656,7 +757,7 @@ import DeficiencyNoticeModal from '@/components/registration/DeficiencyNoticeMod
 import ConfirmDialog from '@/components/clerk/ConfirmDialog.vue'
 import ClerkActionOverlays from '@/components/clerk/ClerkActionOverlays.vue'
 import { useClerkPropertyActions } from '@/composables/useClerkPropertyActions'
-import { createEmptyDocuments, getVisibleDocuments } from '@/utils/documents'
+import { getVisibleDocuments, mergeDocumentsFromServer } from '@/utils/documents'
 import { formatAreaDisplay, requiredDocumentTypesFor } from '@/constants/documents'
 import { parseApiError } from '@/services/apiError'
 import { useToast } from '@/composables/useToast'
@@ -681,6 +782,7 @@ const loadError = ref<string | null>(null)
 const previewDoc = ref<PropertyDocument | null>(null)
 const flagDocTarget = ref<PropertyDocument | null>(null)
 const flaggingDocType = ref<string | null>(null)
+const verifyingAllDocs = ref(false)
 const showReceivingSlip = ref(false)
 const showDeficiencyNotice = ref(false)
 const auditEntries = ref<AuditLog[]>([])
@@ -737,7 +839,7 @@ const handleFastTrack = async () => {
     toast.success(`${property.value.intakeRef} passed automated screening and was forwarded to the Municipal Assessor.`)
     await loadProperty()
   } catch (e) {
-    toast.error(parseApiError(e).message, 'Fast-Track Blocked')
+    toast.error(parseApiError(e).message, 'Forwarding Blocked')
   } finally {
     fastTracking.value = false
   }
@@ -792,6 +894,34 @@ const onViewDocument = (doc: PropertyDocument) => {
   previewDoc.value = { ...doc, previewUrl: undefined }
 }
 
+const handleVerifyDocument = async (doc: PropertyDocument, reviewRemarks?: string) => {
+  if (!property.value) return
+  flaggingDocType.value = doc.type
+  try {
+    await verifyDocumentApi(property.value.id, doc.type, 'Verified', undefined, reviewRemarks)
+    toast.success(`${doc.type} marked as Verified.`)
+    await loadProperty()
+  } catch (e) {
+    toast.error(parseApiError(e).message, 'Unable to Verify Document')
+  } finally {
+    flaggingDocType.value = null
+  }
+}
+
+const handleVerifyAllDocuments = async () => {
+  if (!property.value) return
+  verifyingAllDocs.value = true
+  try {
+    const res = await verifyAllDocumentsApi(property.value.id)
+    toast.success(`Verified ${res.verifiedCount} uploaded document${res.verifiedCount === 1 ? '' : 's'}.`)
+    await loadProperty()
+  } catch (e) {
+    toast.error(parseApiError(e).message, 'Batch Verification Failed')
+  } finally {
+    verifyingAllDocs.value = false
+  }
+}
+
 const confirmFlagDocument = async (reason: string) => {
   if (!property.value || !flagDocTarget.value) return
   const doc = flagDocTarget.value
@@ -808,6 +938,22 @@ const confirmFlagDocument = async (reason: string) => {
   }
 }
 
+const effectiveBuildingCount = computed(() => {
+  if (property.value?.property?.propertyKind !== 'Land with Improvements') return 0
+  return Math.max(
+    1,
+    Number(property.value?.technical?.declaredBuildingCount ?? 0),
+    property.value?.technical?.buildings?.length ?? 0,
+  )
+})
+
+const effectivePlantsTreesCount = computed(() =>
+  Math.max(
+    Number(property.value?.technical?.declaredPlantsTreesCount ?? 0),
+    property.value?.technical?.plantsTrees?.length ?? 0,
+  ),
+)
+
 const requiredList = computed(() =>
   property.value?.requiredDocuments?.length
     ? property.value.requiredDocuments
@@ -817,17 +963,19 @@ const requiredList = computed(() =>
         property.value?.isOwnerDeclarant ?? true,
         property.value?.checklistVersion ?? 2,
         property.value?.property?.propertyKind ?? 'Land',
+        effectiveBuildingCount.value,
       ),
 )
 
 const visibleDocuments = computed(() => {
   if (!property.value) return []
-  const empty = createEmptyDocuments()
-  const merged = empty.map((slot) => property.value!.documents?.find((d) => d.type === slot.type) ?? slot)
+  const merged = mergeDocumentsFromServer(property.value.documents)
   return getVisibleDocuments(merged, {
     titleType: property.value.property?.titleType,
     propertyKind: property.value.property?.propertyKind ?? 'Land',
-    hasPlantsTrees: (property.value.technical?.plantsTrees?.length ?? 0) > 0,
+    hasPlantsTrees: effectivePlantsTreesCount.value > 0,
+    buildingCount: effectiveBuildingCount.value,
+    plantsTreesCount: effectivePlantsTreesCount.value,
     taxExempt: !!property.value.taxExempt,
     isOwnerDeclarant: property.value.isOwnerDeclarant ?? true,
     checklistVersion: property.value.checklistVersion ?? 2,
@@ -839,8 +987,20 @@ const flaggedDocCount = computed(
   () => visibleDocuments.value.filter((d) => d.uploadStatus === 'Rejected').length,
 )
 
+const canClerkVerifyDocs = computed(() => {
+  const s = property.value?.status
+  return s === 'Draft' || s === 'Pending_Intake' || s === 'Returned'
+})
+
+const unverifiedUploadedCount = computed(
+  () => visibleDocuments.value.filter((d) => d.fileName && d.uploadStatus === 'Uploaded').length,
+)
+
 const canUploadDocs = computed(
-  () => property.value?.status === 'Returned' || property.value?.status === 'Draft',
+  () =>
+    property.value?.status === 'Returned' ||
+    property.value?.status === 'Draft' ||
+    property.value?.status === 'Pending_Intake',
 )
 
 const canUploadPhotos = computed(() => {

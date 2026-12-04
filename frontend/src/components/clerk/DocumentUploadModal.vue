@@ -24,6 +24,7 @@
           <DocumentUploadTable
             v-model="localDocs"
             :application-id="property?.id"
+            :allow-modify-verified="!!property && ['Draft', 'Pending_Intake', 'Returned'].includes(property.status)"
             :tax-exempt="!!property?.taxExempt"
             :title-type="property?.property?.titleType || ''"
             :property-kind="property?.property?.propertyKind || 'Land'"

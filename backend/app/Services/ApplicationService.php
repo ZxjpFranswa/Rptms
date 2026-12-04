@@ -248,6 +248,18 @@ class ApplicationService
             $this->syncNested($application, $payload, true);
             $this->documentStorage->ensureSlots($application);
 
+            // Keep linked Draft/Returned assessment PIN & ARP synced with updated Property Details
+            $draftAssessment = $application->assessment;
+            if ($draftAssessment && in_array($draftAssessment->status, ['Draft', 'Returned'], true)) {
+                $freshDetail = $application->propertyDetail()->first();
+                if ($freshDetail) {
+                    $draftAssessment->update([
+                        'pin' => $freshDetail->pin ?? $draftAssessment->pin ?? '',
+                        'arp_number' => $freshDetail->arp_number ?? $draftAssessment->arp_number ?? '',
+                    ]);
+                }
+            }
+
             $fresh = $application->fresh($this->eagerRelations());
             $newSnapshot = $this->extractAuditSnapshot($fresh);
 
@@ -323,6 +335,7 @@ class ApplicationService
             'currentDocuments.verifier',
             'statusHistory.actor',
             'assessment.taxDeclaration',
+            'assessment.items',
         ];
     }
 
@@ -378,7 +391,10 @@ class ApplicationService
             'floors' => $tech?->floors,
             'building_area' => $tech?->building_area,
             'year_built' => $tech?->year_built,
+            'buildings' => $tech?->resolvedBuildings() ?? [],
+            'declared_building_count' => $tech?->declared_building_count,
             'plants_trees' => $tech?->plants_trees ?? [],
+            'declared_plants_trees_count' => $tech?->declared_plants_trees_count,
             'mapping_reference' => $tech?->mapping_reference,
             'ocular_inspection_date' => $tech?->ocular_inspection_date?->format('Y-m-d'),
             'technical_verification_notes' => $tech?->technical_verification_notes,
@@ -544,6 +560,8 @@ class ApplicationService
                     $application->technicalData->floors = null;
                     $application->technicalData->building_area = null;
                     $application->technicalData->year_built = null;
+                    $application->technicalData->buildings = null;
+                    $application->technicalData->declared_building_count = 0;
                     $dirty = true;
                 }
                 if ($dirty) {
@@ -586,36 +604,108 @@ class ApplicationService
                 ? 'Confirmed'
                 : ($hasPin ? 'Proposed' : 'Pending');
 
+            $hasBuildingsPayload = array_key_exists('buildings', $technical);
+            $normalizedBuildings = $isVacantLand
+                ? null
+                : ($hasBuildingsPayload
+                    ? $this->normalizeBuildings($technical['buildings'])
+                    : $existingTech?->buildings);
+            $primaryBuilding = is_array($normalizedBuildings) && count($normalizedBuildings) > 0
+                ? $normalizedBuildings[0]
+                : null;
+
+            $buildingType = $isVacantLand
+                ? null
+                : ($hasBuildingsPayload
+                    ? ($primaryBuilding['structuralType'] ?? null)
+                    : (array_key_exists('buildingType', $technical)
+                        ? $this->nullIfBlank($technical['buildingType'])
+                        : $existingTech?->building_type));
+            $buildingClassification = $isVacantLand
+                ? null
+                : ($hasBuildingsPayload
+                    ? ($primaryBuilding['classification'] ?? null)
+                    : (array_key_exists('buildingClassification', $technical)
+                        ? $this->nullIfBlank($technical['buildingClassification'])
+                        : $existingTech?->building_classification));
+            $buildingActualUse = $isVacantLand
+                ? null
+                : ($hasBuildingsPayload
+                    ? ($primaryBuilding['actualUse'] ?? null)
+                    : (array_key_exists('buildingActualUse', $technical)
+                        ? $this->nullIfBlank($technical['buildingActualUse'])
+                        : $existingTech?->building_actual_use));
+            $floors = $isVacantLand
+                ? null
+                : ($hasBuildingsPayload
+                    ? (isset($primaryBuilding['floors']) ? (string) $primaryBuilding['floors'] : null)
+                    : (array_key_exists('floors', $technical)
+                        ? $this->nullIfBlank($technical['floors'])
+                        : $existingTech?->floors));
+            $buildingArea = $isVacantLand
+                ? null
+                : ($hasBuildingsPayload
+                    ? (isset($primaryBuilding['buildingArea']) ? (string) $primaryBuilding['buildingArea'] : null)
+                    : (array_key_exists('buildingArea', $technical)
+                        ? $this->nullIfBlank($technical['buildingArea'])
+                        : $existingTech?->building_area));
+            $yearBuilt = $isVacantLand
+                ? null
+                : ($hasBuildingsPayload
+                    ? ($primaryBuilding['yearBuilt'] ?? null)
+                    : (array_key_exists('yearBuilt', $technical)
+                        ? ($technical['yearBuilt'] !== null && $technical['yearBuilt'] !== '' ? (int) $technical['yearBuilt'] : null)
+                        : $existingTech?->year_built));
+
+            $normalizedPlantsTrees = array_key_exists('plantsTrees', $technical)
+                ? $this->normalizePlantsTrees($technical['plantsTrees'])
+                : $existingTech?->plants_trees;
+
+            $declaredBuildingCount = $isVacantLand
+                ? 0
+                : (array_key_exists('declaredBuildingCount', $technical) && $technical['declaredBuildingCount'] !== null
+                    ? max(1, (int) $technical['declaredBuildingCount'])
+                    : ($hasBuildingsPayload && is_array($normalizedBuildings) && count($normalizedBuildings) > 0
+                        ? count($normalizedBuildings)
+                        : ($existingTech?->declared_building_count ?? 1)));
+
+            $declaredPlantsTreesCount = array_key_exists('declaredPlantsTreesCount', $technical) && $technical['declaredPlantsTreesCount'] !== null
+                ? max(0, (int) $technical['declaredPlantsTreesCount'])
+                : (array_key_exists('plantsTrees', $technical)
+                    ? (is_array($normalizedPlantsTrees) ? count($normalizedPlantsTrees) : 0)
+                    : $existingTech?->declared_plants_trees_count);
+
             $application->technicalData()->updateOrCreate(
                 ['application_id' => $application->id],
                 [
-                    'north_boundary' => $this->nullIfBlank($technical['northBoundary'] ?? null),
-                    'south_boundary' => $this->nullIfBlank($technical['southBoundary'] ?? null),
-                    'east_boundary' => $this->nullIfBlank($technical['eastBoundary'] ?? null),
-                    'west_boundary' => $this->nullIfBlank($technical['westBoundary'] ?? null),
-                    'area_measurement' => $this->nullIfBlank($technical['areaMeasurement'] ?? null),
-                    'survey_reference' => $this->nullIfBlank($technical['surveyReference'] ?? null),
-                    'building_type' => $isVacantLand ? null : $this->nullIfBlank($technical['buildingType'] ?? null),
-                    'building_classification' => $isVacantLand
-                        ? null
-                        : (array_key_exists('buildingClassification', $technical)
-                            ? $this->nullIfBlank($technical['buildingClassification'])
-                            : $existingTech?->building_classification),
-                    'building_actual_use' => $isVacantLand
-                        ? null
-                        : (array_key_exists('buildingActualUse', $technical)
-                            ? $this->nullIfBlank($technical['buildingActualUse'])
-                            : $existingTech?->building_actual_use),
-                    'floors' => $isVacantLand ? null : $this->nullIfBlank($technical['floors'] ?? null),
-                    'building_area' => $isVacantLand ? null : $this->nullIfBlank($technical['buildingArea'] ?? null),
-                    'year_built' => $isVacantLand
-                        ? null
-                        : (array_key_exists('yearBuilt', $technical)
-                            ? ($technical['yearBuilt'] !== null && $technical['yearBuilt'] !== '' ? (int) $technical['yearBuilt'] : null)
-                            : $existingTech?->year_built),
-                    'plants_trees' => array_key_exists('plantsTrees', $technical)
-                        ? $this->normalizePlantsTrees($technical['plantsTrees'])
-                        : $existingTech?->plants_trees,
+                    'north_boundary' => array_key_exists('northBoundary', $technical)
+                        ? $this->nullIfBlank($technical['northBoundary'])
+                        : $existingTech?->north_boundary,
+                    'south_boundary' => array_key_exists('southBoundary', $technical)
+                        ? $this->nullIfBlank($technical['southBoundary'])
+                        : $existingTech?->south_boundary,
+                    'east_boundary' => array_key_exists('eastBoundary', $technical)
+                        ? $this->nullIfBlank($technical['eastBoundary'])
+                        : $existingTech?->east_boundary,
+                    'west_boundary' => array_key_exists('westBoundary', $technical)
+                        ? $this->nullIfBlank($technical['westBoundary'])
+                        : $existingTech?->west_boundary,
+                    'area_measurement' => array_key_exists('areaMeasurement', $technical)
+                        ? $this->nullIfBlank($technical['areaMeasurement'])
+                        : $existingTech?->area_measurement,
+                    'survey_reference' => array_key_exists('surveyReference', $technical)
+                        ? $this->nullIfBlank($technical['surveyReference'])
+                        : $existingTech?->survey_reference,
+                    'building_type' => $buildingType,
+                    'building_classification' => $buildingClassification,
+                    'building_actual_use' => $buildingActualUse,
+                    'floors' => $floors,
+                    'building_area' => $buildingArea,
+                    'year_built' => $yearBuilt,
+                    'buildings' => $normalizedBuildings,
+                    'declared_building_count' => $declaredBuildingCount,
+                    'plants_trees' => $normalizedPlantsTrees,
+                    'declared_plants_trees_count' => $declaredPlantsTreesCount,
                     'pin_status' => $pinStatus,
                     'mapping_reference' => array_key_exists('mappingReference', $technical)
                         ? $this->nullIfBlank($technical['mappingReference'])
@@ -803,6 +893,60 @@ class ApplicationService
         $trimmed = trim((string) $value);
 
         return $trimmed === '' ? null : $trimmed;
+    }
+
+    /**
+     * @return array<int, array{classification: ?string, actualUse: ?string, structuralType: ?string, floors: ?int, buildingArea: ?float, yearBuilt: ?int}>|null
+     */
+    private function normalizeBuildings(mixed $raw): ?array
+    {
+        if (! is_array($raw) || count($raw) === 0) {
+            return null;
+        }
+
+        $normalized = [];
+        foreach ($raw as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            $classification = $this->nullIfBlank($entry['classification'] ?? null);
+            $actualUse = $this->nullIfBlank($entry['actualUse'] ?? null);
+            $structuralType = $this->nullIfBlank($entry['structuralType'] ?? null);
+            $floorsRaw = $entry['floors'] ?? null;
+            $floors = ($floorsRaw !== null && $floorsRaw !== '' && (int) $floorsRaw >= 1)
+                ? (int) $floorsRaw
+                : null;
+            $areaRaw = $entry['buildingArea'] ?? null;
+            $buildingArea = ($areaRaw !== null && $areaRaw !== '' && (float) $areaRaw > 0)
+                ? round((float) $areaRaw, 2)
+                : null;
+            $yearRaw = $entry['yearBuilt'] ?? null;
+            $yearBuilt = ($yearRaw !== null && $yearRaw !== '' && (int) $yearRaw >= 1800)
+                ? (int) $yearRaw
+                : null;
+
+            if (
+                $classification === null
+                && $actualUse === null
+                && $structuralType === null
+                && $floors === null
+                && $buildingArea === null
+                && $yearBuilt === null
+            ) {
+                continue;
+            }
+
+            $normalized[] = [
+                'classification' => $classification,
+                'actualUse' => $actualUse,
+                'structuralType' => $structuralType,
+                'floors' => $floors,
+                'buildingArea' => $buildingArea,
+                'yearBuilt' => $yearBuilt,
+            ];
+        }
+
+        return count($normalized) > 0 ? $normalized : null;
     }
 
     /**

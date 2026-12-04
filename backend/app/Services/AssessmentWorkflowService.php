@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\ExemptionClaimStatus;
 use App\Enums\UserRole;
 use App\Models\Application;
 use App\Models\Assessment;
@@ -23,32 +24,46 @@ class AssessmentWorkflowService
     public function __construct(
         private readonly AppraisalCalculationService $calculator,
         private readonly BillingService $billingService,
+
         private readonly NotificationService $notifications,
     ) {}
 
     /**
-     * Save or update draft assessment details.
+     * Save or update draft assessment details (Assessment Clerk).
+     * Allowed while the application is in intake/returned (unified Option B pipeline)
+     * as well as on legacy Active properties awaiting assessment.
      */
     public function saveDraft(Application $application, array $payload, User $user): Assessment
     {
-        if ($application->status !== ApplicationStatus::Active) {
+        if (! in_array($application->status, [
+            ApplicationStatus::Draft,
+            ApplicationStatus::PendingIntake,
+            ApplicationStatus::Returned,
+            ApplicationStatus::Active,
+        ], true)) {
             throw ValidationException::withMessages([
-                'application' => 'Assessments can only be created for active registered properties.',
+                'application' => 'Assessments can only be drafted while an application is Draft, Pending Intake, Returned, or Active.',
             ]);
         }
 
         $existing = $application->assessment;
-        if ($existing && ! in_array($existing->status, ['Draft', 'Returned'])) {
+        if ($existing && ! in_array($existing->status, ['Draft', 'Returned'], true)) {
             throw ValidationException::withMessages([
                 'status' => 'This assessment is locked and can no longer be edited.',
             ]);
         }
 
-        return DB::transaction(function () use ($application, $payload, $user) {
-            // Per BLGF / RA 7160, registered properties default to Taxable until formally determined Exempt in Assessment.
+        return DB::transaction(function () use ($application, $payload, $user, $existing) {
+            $application->loadMissing(['property', 'propertyDetail', 'location']);
+
+            // Per BLGF / RA 7160, registered properties default to Taxable until formally determined Exempt by the Municipal Assessor.
             $isTaxable = (bool) Arr::get($payload, 'is_taxable', true);
             $itemsData = Arr::get($payload, 'items', []);
-            $isAdministrator = $user->role === UserRole::Administrator;
+
+            $existingItemsById = $existing
+                ? $existing->items()->get()->keyBy('id')
+                : collect();
+
             foreach ($itemsData as &$itemData) {
                 if (! in_array(Arr::get($itemData, 'item_type'), ['Plants/Trees', 'Plants & Trees'], true)) {
                     continue;
@@ -57,52 +72,69 @@ class AssessmentWorkflowService
                 $details = Arr::get($itemData, 'details', []);
                 $plantKind = trim((string) Arr::get($details, 'plant_kind', 'Coconut'));
                 if (strcasecmp($plantKind, 'Other') === 0) {
-                    if ($isAdministrator && (trim((string) Arr::get($details, 'custom_plant_kind', '')) === '' || (float) Arr::get($itemData, 'unit_value', 0) <= 0)) {
-                        throw ValidationException::withMessages([
-                            'items' => 'Enter the custom plant/tree name and a positive unit value.',
-                        ]);
-                    }
-                    if (! $isAdministrator) {
+                    // Custom species are priced exclusively by the Municipal Assessor during review.
+                    // Preserve an already-Assessor-priced custom plant on re-save after Return, but never trust client manual flags.
+                    $existingItemId = Arr::get($itemData, 'id');
+                    $savedItem = $existingItemId ? $existingItemsById->get($existingItemId) : null;
+                    $savedDetails = $savedItem?->details ?? [];
+                    if (
+                        $savedItem
+                        && strcasecmp((string) Arr::get($savedDetails, 'plant_kind', ''), 'Other') === 0
+                        && (bool) Arr::get($savedDetails, 'manual_unit_value', false)
+                        && (float) $savedItem->unit_value > 0
+                    ) {
+                        $itemData['unit_value'] = (float) $savedItem->unit_value;
+                        $details['manual_unit_value'] = true;
+                    } else {
                         $itemData['unit_value'] = 0;
+                        $details['manual_unit_value'] = false;
                     }
-                    $details['manual_unit_value'] = $isAdministrator;
-                } elseif (! $isAdministrator) {
+                } else {
                     $details['manual_unit_value'] = false;
                 }
 
                 $itemData['details'] = $details;
             }
             unset($itemData);
+
             $annualIncreasePct = (float) Arr::get($payload, 'annual_tax_increase_pct', 0.0);
             $annualIncreaseEnabled = (bool) Arr::get($payload, 'annual_tax_increase_enabled', false);
             $effectiveYear = (int) Arr::get($payload, 'effective_year', date('Y'));
             $effectiveQuarter = (int) Arr::get($payload, 'effective_quarter', 1);
+            $barangay = trim((string) ($application->location?->barangay ?: $application->barangay));
 
             $computed = $this->calculator->computeTotals($itemsData, $isTaxable, [
                 'annual_tax_increase_pct' => $annualIncreasePct,
                 'annual_tax_increase_enabled' => $annualIncreaseEnabled,
                 'effective_year' => $effectiveYear,
-                'barangay' => $application->barangay ?? '',
+                'barangay' => $barangay,
             ]);
+
+            // Always lock PIN to the official Property Master or Property Registration PIN so A&A never diverges from PM
+            $lockedPin = trim((string) ($application->property?->pin ?: ($application->propertyDetail?->pin ?: Arr::get($payload, 'pin', ''))));
+            $resolvedArp = trim((string) Arr::get($payload, 'arp_number', ''))
+                ?: trim((string) ($application->property?->arp_number ?: ($application->propertyDetail?->arp_number ?: '')));
+
+            $prevStatus = $existing?->status;
 
             /** @var Assessment $assessment */
             $assessment = Assessment::updateOrCreate(
                 ['application_id' => $application->id],
                 [
                     'property_id' => $application->property_id,
-                    'pin' => Arr::get($payload, 'pin', $application->propertyDetail?->pin ?? ''),
-                    'arp_number' => Arr::get($payload, 'arp_number', $application->propertyDetail?->arp_number ?? ''),
+                    'pin' => $lockedPin,
+                    'arp_number' => $resolvedArp,
                     'total_market_value' => $computed['total_market_value'],
                     'total_assessed_value' => $computed['total_assessed_value'],
                     'taxability_status' => $isTaxable ? 'Taxable' : 'Exempt',
-                    'exemption_reason' => Arr::get($payload, 'exemption_reason', $application->exemption_notes),
+                    'exemption_reason' => $isTaxable ? null : Arr::get($payload, 'exemption_reason', $application->exemption_notes),
                     'effective_year' => $effectiveYear,
                     'effective_quarter' => $effectiveQuarter,
                     'annual_tax_increase_pct' => $annualIncreasePct,
                     'annual_tax_increase_enabled' => $annualIncreaseEnabled,
                     'status' => 'Draft',
-                    'remarks' => Arr::get($payload, 'remarks', ''),
-                    'created_by' => $user->id,
+                    'remarks' => Arr::get($payload, 'remarks', $existing?->remarks ?? ''),
+                    'created_by' => $existing?->created_by ?? $user->id,
                 ]
             );
 
@@ -112,26 +144,62 @@ class AssessmentWorkflowService
                 $assessment->items()->create($item);
             }
 
-            $this->recordHistory($assessment, null, 'Draft', $user, 'Assessment draft created/updated by clerk');
+            $roleLabel = $user->role instanceof \BackedEnum ? $user->role->value : (string) $user->role;
+            $this->recordHistory(
+                $assessment,
+                $prevStatus,
+                'Draft',
+                $user,
+                $existing
+                    ? "Assessment draft updated by {$roleLabel}"
+                    : "Assessment draft created by {$roleLabel}",
+            );
 
-            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories']);
+            $this->audit->log(
+                $user,
+                $existing ? 'Updated Assessment Draft' : 'Created Assessment Draft',
+                $application->intake_ref,
+                "MV ₱".number_format((float) $computed['total_market_value'], 2).' / AV ₱'.number_format((float) $computed['total_assessed_value'], 2),
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $application->intake_ref,
+                newValues: [
+                    'pin' => $lockedPin,
+                    'total_market_value' => $computed['total_market_value'],
+                    'total_assessed_value' => $computed['total_assessed_value'],
+                    'taxability_status' => $assessment->taxability_status,
+                    'items_count' => count($computed['items']),
+                ],
+            );
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
         });
     }
 
     /**
-     * Automatically pre-populate a Draft Assessment (Land + optional Building item)
-     * immediately after an application is approved and activated by the Municipal Assessor.
-     * Fails gracefully if SMV/assessment-level schedules are not configured yet so registration
-     * approval is never rolled back.
+     * Pre-populate or re-sync a Draft Assessment (Land + ALL declared Buildings + ALL declared Plants/Trees)
+     * from an application's encoded Property Management details.
      */
-    public function autoInitializeDraftFromRegistration(Application $application, User $actor): ?Assessment
-    {
-        if ($application->status !== ApplicationStatus::Active) {
+    public function initializeOrSyncDraftFromRegistration(
+        Application $application,
+        User $actor,
+        bool $forceSync = false,
+    ): ?Assessment {
+        if (! in_array($application->status, [
+            ApplicationStatus::Draft,
+            ApplicationStatus::PendingIntake,
+            ApplicationStatus::Returned,
+            ApplicationStatus::Active,
+        ], true)) {
             return null;
         }
 
-        if ($application->assessment()->exists()) {
-            return $application->assessment()->with(['items', 'taxDeclaration', 'statusHistories'])->first();
+        $existing = $application->assessment()->with(['items', 'taxDeclaration', 'statusHistories.actor'])->first();
+        if ($existing && ! $forceSync) {
+            return $existing;
+        }
+        if ($existing && ! in_array($existing->status, ['Draft', 'Returned'], true)) {
+            return $existing;
         }
 
         try {
@@ -147,7 +215,8 @@ class AssessmentWorkflowService
 
             $classification = trim((string) ($detail?->land_classification ?: $application->property_type ?: 'Residential'));
             $actualUse = trim((string) ($detail?->actual_use ?? '')) ?: $classification;
-            $effectiveYear = (int) now()->year;
+            $effectiveYear = (int) ($existing?->effective_year ?? now()->year);
+            $effectiveQuarter = (int) ($existing?->effective_quarter ?? 1);
 
             $itemsData = [
                 [
@@ -164,35 +233,49 @@ class AssessmentWorkflowService
 
             $propertyKind = trim((string) ($detail?->property_kind ?? 'Land'));
             if (strcasecmp($propertyKind, 'Land with Improvements') === 0) {
-                $buildingArea = max(0.0, (float) ($technical?->building_area ?? 0));
-                $storeys = max(1, (int) ($technical?->floors ?? 1));
-                $structuralType = $this->normalizeBuildingStructuralType($technical?->building_type);
-                $buildingClassification = trim((string) ($technical?->building_classification ?? '')) ?: $classification;
-                $declaredBuildingActualUse = trim((string) ($technical?->building_actual_use ?? ''));
-                $buildingActualUse = $declaredBuildingActualUse !== ''
-                    ? $declaredBuildingActualUse
-                    : (in_array($actualUse, ['Residential', 'Commercial', 'Industrial', 'Agricultural', 'Timberland', 'Special'], true)
-                        ? $actualUse
-                        : 'Residential');
-                $yearBuilt = $technical?->year_built ? (int) $technical->year_built : 0;
-                $ageYears = $yearBuilt > 0 ? max(0, $effectiveYear - $yearBuilt) : 0;
+                $resolvedBuildings = $technical?->resolvedBuildings() ?? [];
+                if (count($resolvedBuildings) === 0) {
+                    $resolvedBuildings = [[
+                        'classification' => $technical?->building_classification,
+                        'actualUse' => $technical?->building_actual_use,
+                        'structuralType' => $technical?->building_type,
+                        'floors' => $technical?->floors,
+                        'buildingArea' => $technical?->building_area,
+                        'yearBuilt' => $technical?->year_built,
+                    ]];
+                }
 
-                $itemsData[] = [
-                    'item_type' => 'Building',
-                    'classification' => $buildingClassification,
-                    'actual_use' => $buildingActualUse,
-                    'area_sqm' => $buildingArea,
-                    'unit_value' => 0,
-                    'adjustment_factor_pct' => 0,
-                    'assessment_level_pct' => 0,
-                    'details' => [
-                        'structural_type' => $structuralType,
-                        'number_of_storeys' => $storeys,
-                        'year_built' => $yearBuilt,
-                        'age_years' => $ageYears,
-                        'building_description' => trim((string) ($technical?->building_type ?? '')),
-                    ],
-                ];
+                foreach ($resolvedBuildings as $bldg) {
+                    $buildingArea = max(0.0, (float) ($bldg['buildingArea'] ?? 0));
+                    $storeys = max(1, (int) ($bldg['floors'] ?? 1));
+                    $structuralType = $this->normalizeBuildingStructuralType($bldg['structuralType'] ?? null);
+                    $buildingClassification = trim((string) ($bldg['classification'] ?? '')) ?: $classification;
+                    $declaredBuildingActualUse = trim((string) ($bldg['actualUse'] ?? ''));
+                    $buildingActualUse = $declaredBuildingActualUse !== ''
+                        ? $declaredBuildingActualUse
+                        : (in_array($actualUse, ['Residential', 'Commercial', 'Industrial', 'Agricultural', 'Timberland', 'Special'], true)
+                            ? $actualUse
+                            : 'Residential');
+                    $yearBuilt = ! empty($bldg['yearBuilt']) ? (int) $bldg['yearBuilt'] : 0;
+                    $ageYears = $yearBuilt > 0 ? max(0, $effectiveYear - $yearBuilt) : 0;
+
+                    $itemsData[] = [
+                        'item_type' => 'Building',
+                        'classification' => $buildingClassification,
+                        'actual_use' => $buildingActualUse,
+                        'area_sqm' => $buildingArea,
+                        'unit_value' => 0,
+                        'adjustment_factor_pct' => 0,
+                        'assessment_level_pct' => 0,
+                        'details' => [
+                            'structural_type' => $structuralType,
+                            'number_of_storeys' => $storeys,
+                            'year_built' => $yearBuilt,
+                            'age_years' => $ageYears,
+                            'building_description' => trim((string) ($bldg['structuralType'] ?? '')),
+                        ],
+                    ];
+                }
             }
 
             $declaredPlants = is_array($technical?->plants_trees) ? $technical->plants_trees : [];
@@ -235,49 +318,73 @@ class AssessmentWorkflowService
                 ];
             }
 
-            $computed = $this->calculator->computeTotals($itemsData, true, [
+            $isTaxable = $existing ? ($existing->taxability_status === 'Taxable') : true;
+
+            $computed = $this->calculator->computeTotals($itemsData, $isTaxable, [
                 'annual_tax_increase_pct' => 0.0,
                 'annual_tax_increase_enabled' => false,
                 'effective_year' => $effectiveYear,
                 'barangay' => $barangay,
             ]);
 
-            $assessment = Assessment::create([
-                'application_id' => $application->id,
-                'property_id' => $application->property_id,
-                'pin' => $application->property?->pin ?? $detail?->pin ?? '',
-                'arp_number' => $application->property?->arp_number ?? $detail?->arp_number ?? '',
-                'total_market_value' => $computed['total_market_value'],
-                'total_assessed_value' => $computed['total_assessed_value'],
-                'taxability_status' => 'Taxable',
-                'exemption_reason' => $application->exemption_notes,
-                'effective_year' => $effectiveYear,
-                'effective_quarter' => 1,
-                'annual_tax_increase_pct' => 0.0,
-                'annual_tax_increase_enabled' => false,
-                'status' => 'Draft',
-                'remarks' => 'Auto-initialized from approved property registration',
-                'created_by' => $actor->id,
-            ]);
+            return DB::transaction(function () use ($application, $detail, $actor, $existing, $computed, $isTaxable, $effectiveYear, $effectiveQuarter, $forceSync) {
+                $prevStatus = $existing?->status;
+                $assessment = Assessment::updateOrCreate(
+                    ['application_id' => $application->id],
+                    [
+                        'property_id' => $application->property_id,
+                        'pin' => $application->property?->pin ?? $detail?->pin ?? '',
+                        'arp_number' => $application->property?->arp_number ?? $detail?->arp_number ?? '',
+                        'total_market_value' => $computed['total_market_value'],
+                        'total_assessed_value' => $computed['total_assessed_value'],
+                        'taxability_status' => $isTaxable ? 'Taxable' : 'Exempt',
+                        'exemption_reason' => $existing?->exemption_reason ?? $application->exemption_notes,
+                        'effective_year' => $effectiveYear,
+                        'effective_quarter' => $effectiveQuarter,
+                        'annual_tax_increase_pct' => 0.0,
+                        'annual_tax_increase_enabled' => false,
+                        'status' => 'Draft',
+                        'remarks' => $existing?->remarks ?: 'Pre-populated from property registration details',
+                        'created_by' => $existing?->created_by ?? $actor->id,
+                    ],
+                );
 
-            foreach ($computed['items'] as $item) {
-                $assessment->items()->create($item);
-            }
+                $assessment->items()->delete();
+                foreach ($computed['items'] as $item) {
+                    $assessment->items()->create($item);
+                }
 
-            $this->recordHistory(
-                $assessment,
-                null,
-                'Draft',
-                $actor,
-                'Draft assessment automatically pre-populated from approved registration',
-            );
+                $this->recordHistory(
+                    $assessment,
+                    $prevStatus,
+                    'Draft',
+                    $actor,
+                    $forceSync && $existing
+                        ? 'Draft assessment synchronized with updated property registration details'
+                        : 'Draft assessment pre-populated from property registration details',
+                );
 
-            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories']);
+                return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
+            });
         } catch (Throwable $e) {
-            Log::warning("Skipped auto-initializing Draft Assessment for {$application->intake_ref}: {$e->getMessage()}");
+            Log::warning("Skipped initializing Draft Assessment for {$application->intake_ref}: {$e->getMessage()}");
+
+            if ($forceSync) {
+                throw ValidationException::withMessages([
+                    'assessment' => $e->getMessage(),
+                ]);
+            }
 
             return null;
         }
+    }
+
+    /**
+     * Backward-compatible alias used by legacy callers.
+     */
+    public function autoInitializeDraftFromRegistration(Application $application, User $actor): ?Assessment
+    {
+        return $this->initializeOrSyncDraftFromRegistration($application, $actor, false);
     }
 
     private function normalizeBuildingStructuralType(?string $rawType): string
@@ -313,16 +420,16 @@ class AssessmentWorkflowService
     }
 
     /**
-     * Save land-value modifiers supplied by an assessor while an assessment is under review.
+     * Save land-value modifiers supplied by the Municipal Assessor during review.
      */
     public function updateLandPriceAdjustments(Assessment $assessment, array $items, User $user): Assessment
     {
         if (
-            ! in_array($user->role, [UserRole::MunicipalAssessor, UserRole::Administrator], true)
+            $user->role !== UserRole::MunicipalAssessor
             || $assessment->status !== 'UnderReview'
         ) {
             throw ValidationException::withMessages([
-                'status' => 'Land price adjustments can only be saved by an assessor or administrator during review.',
+                'status' => 'Land price adjustments can only be saved by the Municipal Assessor while under review.',
             ]);
         }
 
@@ -338,7 +445,7 @@ class AssessmentWorkflowService
 
         return DB::transaction(function () use ($assessment, $items, $user, $modifierRanges) {
             $assessment->refresh();
-            $assessment->loadMissing(['items', 'application']);
+            $assessment->loadMissing(['items', 'application.location']);
             if ($assessment->status !== 'UnderReview') {
                 throw ValidationException::withMessages([
                     'status' => 'This assessment is no longer under review.',
@@ -356,7 +463,7 @@ class AssessmentWorkflowService
                 $seenIds[$itemId] = true;
 
                 $assessmentItem = $assessment->items->firstWhere('id', $itemId);
-                if (!$assessmentItem || $assessmentItem->item_type !== 'Land') {
+                if (! $assessmentItem || $assessmentItem->item_type !== 'Land') {
                     throw ValidationException::withMessages([
                         "items.{$index}.id" => 'The selected item is not a land parcel in this assessment.',
                     ]);
@@ -377,7 +484,7 @@ class AssessmentWorkflowService
                         ? $value >= 0
                         : ($direction === 'negative' ? $value <= 0 : true);
                     $validMagnitude = $value == 0.0 || ($value >= $minimum && $value <= $maximum);
-                    if (!$validDirection || !$validMagnitude) {
+                    if (! $validDirection || ! $validMagnitude) {
                         throw ValidationException::withMessages([
                             "items.{$index}.price_modifiers.{$key}" => 'The modifier is outside its permitted range.',
                         ]);
@@ -398,41 +505,24 @@ class AssessmentWorkflowService
                 $assessmentItem->save();
             }
 
-            $itemsData = $assessment->items()->get()->map(function (AssessmentItem $item) {
-                return [
-                    'id' => $item->id,
-                    'item_type' => $item->item_type,
-                    'classification' => $item->classification,
-                    'actual_use' => $item->actual_use,
-                    'area_sqm' => (float) $item->area_sqm,
-                    'unit_value' => (float) $item->unit_value,
-                    'adjustment_factor_pct' => (float) $item->adjustment_factor_pct,
-                    'assessment_level_pct' => (float) $item->assessment_level_pct,
-                    'details' => $item->details ?? [],
-                ];
-            })->all();
-
-            $computed = $this->calculator->computeTotals(
-                $itemsData,
-                $assessment->taxability_status === 'Taxable',
-                ['barangay' => $assessment->application->barangay ?? ''],
-            );
-
-            foreach ($computed['items'] as $index => $computedItem) {
-                $assessment->items()->whereKey($itemsData[$index]['id'])->update($computedItem);
-            }
-
-            $assessment->update([
-                'total_market_value' => $computed['total_market_value'],
-                'total_assessed_value' => $computed['total_assessed_value'],
-            ]);
+            $this->recomputeAndPersistTotals($assessment);
 
             $this->recordHistory(
                 $assessment,
                 'UnderReview',
                 'UnderReview',
                 $user,
-                'Land price adjustments updated by ' . $user->role->value
+                'Land price adjustments updated by Municipal Assessor'
+            );
+
+            $this->audit->log(
+                $user,
+                'Adjusted Land Price Modifiers',
+                $assessment->application->intake_ref ?? $assessment->id,
+                'Updated MV to ₱'.number_format((float) $assessment->total_market_value, 2),
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application->intake_ref ?? $assessment->pin,
             );
 
             return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
@@ -440,22 +530,22 @@ class AssessmentWorkflowService
     }
 
     /**
-     * Save building pricing entered by an assessor during review.
+     * Save building pricing entered by the Municipal Assessor during review.
      */
     public function updateBuildingPricing(Assessment $assessment, array $items, User $user): Assessment
     {
         if (
-            ! in_array($user->role, [UserRole::MunicipalAssessor, UserRole::Administrator], true)
+            $user->role !== UserRole::MunicipalAssessor
             || $assessment->status !== 'UnderReview'
         ) {
             throw ValidationException::withMessages([
-                'status' => 'Building pricing can only be saved by an assessor or administrator during review.',
+                'status' => 'Building pricing can only be saved by the Municipal Assessor while under review.',
             ]);
         }
 
         return DB::transaction(function () use ($assessment, $items, $user) {
             $assessment->refresh();
-            $assessment->loadMissing(['items', 'application']);
+            $assessment->loadMissing(['items', 'application.location']);
             if ($assessment->status !== 'UnderReview') {
                 throw ValidationException::withMessages([
                     'status' => 'This assessment is no longer under review.',
@@ -473,7 +563,7 @@ class AssessmentWorkflowService
                 $seenIds[$itemId] = true;
 
                 $assessmentItem = $assessment->items->firstWhere('id', $itemId);
-                if (!$assessmentItem || $assessmentItem->item_type !== 'Building') {
+                if (! $assessmentItem || $assessmentItem->item_type !== 'Building') {
                     throw ValidationException::withMessages([
                         "items.{$index}.id" => 'The selected item is not a building in this assessment.',
                     ]);
@@ -498,39 +588,24 @@ class AssessmentWorkflowService
                 $assessmentItem->save();
             }
 
-            $itemsData = $assessment->items()->get()->map(fn (AssessmentItem $item) => [
-                'id' => $item->id,
-                'item_type' => $item->item_type,
-                'classification' => $item->classification,
-                'actual_use' => $item->actual_use,
-                'area_sqm' => (float) $item->area_sqm,
-                'unit_value' => (float) $item->unit_value,
-                'adjustment_factor_pct' => (float) $item->adjustment_factor_pct,
-                'assessment_level_pct' => (float) $item->assessment_level_pct,
-                'details' => $item->details ?? [],
-            ])->all();
-
-            $computed = $this->calculator->computeTotals(
-                $itemsData,
-                $assessment->taxability_status === 'Taxable',
-                ['barangay' => $assessment->application->barangay ?? ''],
-            );
-
-            foreach ($computed['items'] as $index => $computedItem) {
-                $assessment->items()->whereKey($itemsData[$index]['id'])->update($computedItem);
-            }
-
-            $assessment->update([
-                'total_market_value' => $computed['total_market_value'],
-                'total_assessed_value' => $computed['total_assessed_value'],
-            ]);
+            $this->recomputeAndPersistTotals($assessment);
 
             $this->recordHistory(
                 $assessment,
                 'UnderReview',
                 'UnderReview',
                 $user,
-                'Building pricing updated by ' . $user->role->value
+                'Building pricing updated by Municipal Assessor'
+            );
+
+            $this->audit->log(
+                $user,
+                'Adjusted Building Pricing',
+                $assessment->application->intake_ref ?? $assessment->id,
+                'Updated MV to ₱'.number_format((float) $assessment->total_market_value, 2),
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application->intake_ref ?? $assessment->pin,
             );
 
             return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
@@ -538,25 +613,187 @@ class AssessmentWorkflowService
     }
 
     /**
-     * Submit assessment for Municipal Assessor review.
+     * Save custom ("Other") plant/tree unit values entered by the Municipal Assessor during review.
      */
-    public function submitForReview(Assessment $assessment, User $user): Assessment
+    public function updateCustomPlantPricing(Assessment $assessment, array $items, User $assessor): Assessment
     {
-        if (!in_array($assessment->status, ['Draft', 'Returned'])) {
-            throw ValidationException::withMessages(['status' => 'Only draft or returned assessments can be submitted.']);
+        if ($assessor->role !== UserRole::MunicipalAssessor || $assessment->status !== 'UnderReview') {
+            throw ValidationException::withMessages([
+                'status' => 'Custom plant/tree pricing can only be saved by the Municipal Assessor while under review.',
+            ]);
         }
+
+        return DB::transaction(function () use ($assessment, $items, $assessor) {
+            $assessment->refresh();
+            $assessment->loadMissing(['items', 'application.location']);
+            if ($assessment->status !== 'UnderReview') {
+                throw ValidationException::withMessages([
+                    'status' => 'This assessment is no longer under review.',
+                ]);
+            }
+
+            $seenIds = [];
+            foreach ($items as $index => $entry) {
+                $itemId = (string) Arr::get($entry, 'id', '');
+                if (isset($seenIds[$itemId])) {
+                    throw ValidationException::withMessages([
+                        'items' => 'A plant/tree item may only be priced once per request.',
+                    ]);
+                }
+                $seenIds[$itemId] = true;
+
+                $assessmentItem = $assessment->items->firstWhere('id', $itemId);
+                if (
+                    ! $assessmentItem
+                    || ! in_array($assessmentItem->item_type, ['Plants/Trees', 'Plants & Trees'], true)
+                ) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.id" => 'The selected item is not a plant/tree in this assessment.',
+                    ]);
+                }
+
+                $details = $assessmentItem->details ?? [];
+                $plantKind = trim((string) Arr::get($details, 'plant_kind', ''));
+                if (strcasecmp($plantKind, 'Other') !== 0) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.id" => 'Standard SMV species use official schedule rates; only custom ("Other") species accept manual unit pricing.',
+                    ]);
+                }
+
+                $customName = array_key_exists('custom_plant_kind', $entry)
+                    ? trim((string) ($entry['custom_plant_kind'] ?? ''))
+                    : trim((string) Arr::get($details, 'custom_plant_kind', ''));
+                $unitValue = (float) Arr::get($entry, 'unit_value', 0);
+
+                if ($customName === '' || $unitValue <= 0) {
+                    throw ValidationException::withMessages([
+                        "items.{$index}.unit_value" => 'Enter both the custom plant/tree species name and a positive unit value.',
+                    ]);
+                }
+
+                $details['custom_plant_kind'] = $customName;
+                $details['manual_unit_value'] = true;
+                $assessmentItem->unit_value = round($unitValue, 2);
+                $assessmentItem->details = $details;
+                $assessmentItem->save();
+            }
+
+            $this->recomputeAndPersistTotals($assessment);
+
+            $this->recordHistory(
+                $assessment,
+                'UnderReview',
+                'UnderReview',
+                $assessor,
+                'Custom plant/tree unit value set by Municipal Assessor'
+            );
+
+            $this->audit->log(
+                $assessor,
+                'Priced Custom Plants/Trees',
+                $assessment->application->intake_ref ?? $assessment->id,
+                'Updated MV to ₱'.number_format((float) $assessment->total_market_value, 2),
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application->intake_ref ?? $assessment->pin,
+            );
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
+        });
+    }
+
+    /**
+     * Formally determine Taxable vs. Exempt status during Municipal Assessor review (RA 7160 Sec. 234).
+     */
+    public function updateTaxability(
+        Assessment $assessment,
+        bool $isTaxable,
+        ?string $exemptionReason,
+        User $assessor,
+    ): Assessment {
+        if ($assessor->role !== UserRole::MunicipalAssessor || $assessment->status !== 'UnderReview') {
+            throw ValidationException::withMessages([
+                'status' => 'Official taxability can only be determined by the Municipal Assessor while under review.',
+            ]);
+        }
+
+        $trimmedReason = trim((string) ($exemptionReason ?? ''));
+        if (! $isTaxable && $trimmedReason === '') {
+            throw ValidationException::withMessages([
+                'exemption_reason' => 'Specify the statutory legal basis (RA 7160 Sec. 234) when marking a property Exempt.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($assessment, $isTaxable, $trimmedReason, $assessor) {
+            $assessment->refresh();
+            $assessment->loadMissing(['items', 'application.location']);
+            if ($assessment->status !== 'UnderReview') {
+                throw ValidationException::withMessages([
+                    'status' => 'This assessment is no longer under review.',
+                ]);
+            }
+
+            $prevTaxability = $assessment->taxability_status ?: 'Taxable';
+            $nextTaxability = $isTaxable ? 'Taxable' : 'Exempt';
+
+            $assessment->taxability_status = $nextTaxability;
+            $assessment->exemption_reason = $isTaxable ? null : $trimmedReason;
+            $assessment->save();
+
+            $this->recomputeAndPersistTotals($assessment);
+
+            $note = $isTaxable
+                ? 'Municipal Assessor confirmed property as Taxable'
+                : "Municipal Assessor granted Exempt status: {$trimmedReason}";
+
+            $this->recordHistory($assessment, 'UnderReview', 'UnderReview', $assessor, $note);
+
+            $this->audit->log(
+                $assessor,
+                'Updated Assessment Taxability',
+                $prevTaxability,
+                $nextTaxability.($trimmedReason ? " — {$trimmedReason}" : ''),
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application->intake_ref ?? $assessment->pin,
+            );
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
+        });
+    }
+
+    /**
+     * Validate that a Draft/Returned assessment has complete items ready for Assessor review.
+     * Note: Custom ("Other") plants/trees only need a name on Clerk submission; unit value is priced by the Assessor.
+     */
+    public function validateReadyForSubmission(Assessment $assessment): void
+    {
+        $assessment->loadMissing('items');
+
+        if ($assessment->items->isEmpty()) {
+            throw ValidationException::withMessages([
+                'items' => 'At least one valuation item (Land) is required before submitting the appraisal.',
+            ]);
+        }
+
+        $allowedTypes = array_column(AppraisalCalculationService::getBuildingSchedule(), 'structural_type');
 
         foreach ($assessment->items as $item) {
             $details = $item->details ?? [];
+            if ($item->item_type === 'Land' && (float) $item->area_sqm <= 0) {
+                throw ValidationException::withMessages([
+                    'items' => 'Land parcel area must be greater than zero in the appraisal.',
+                ]);
+            }
+
             if ($item->item_type === 'Building') {
                 $structuralType = (string) Arr::get($details, 'structural_type', '');
-                $allowedTypes = array_column(AppraisalCalculationService::getBuildingSchedule(), 'structural_type');
                 $yearBuilt = filter_var(Arr::get($details, 'year_built'), FILTER_VALIDATE_INT);
                 $storeys = filter_var(Arr::get($details, 'number_of_storeys'), FILTER_VALIDATE_INT);
                 $depreciationPct = (float) Arr::get($details, 'depreciation_pct', 0);
 
                 if (
-                    !in_array($structuralType, $allowedTypes, true)
+                    ! in_array($structuralType, $allowedTypes, true)
                     || (float) $item->area_sqm <= 0
                     || $storeys === false
                     || $storeys < 1
@@ -576,15 +813,51 @@ class AssessmentWorkflowService
             if (
                 in_array($item->item_type, ['Plants/Trees', 'Plants & Trees'], true)
                 && strcasecmp((string) Arr::get($details, 'plant_kind', ''), 'Other') === 0
-                && (trim((string) Arr::get($details, 'custom_plant_kind', '')) === '' || (float) $item->unit_value <= 0)
+                && trim((string) Arr::get($details, 'custom_plant_kind', '')) === ''
             ) {
                 throw ValidationException::withMessages([
-                    'items' => 'A custom plant/tree needs an administrator-entered name and unit value before submission.',
+                    'items' => 'Enter the custom plant/tree species name before submitting for Municipal Assessor review.',
                 ]);
             }
         }
+    }
 
-        return DB::transaction(function () use ($assessment, $user) {
+    /**
+     * Validate that an assessment is complete for final Municipal Assessor approval & TD issuance
+     * (including custom "Other" plant pricing entered by the Municipal Assessor).
+     */
+    public function validateReadyForAssessorApproval(Assessment $assessment): void
+    {
+        $this->validateReadyForSubmission($assessment);
+
+        foreach ($assessment->items as $item) {
+            $details = $item->details ?? [];
+            if (
+                in_array($item->item_type, ['Plants/Trees', 'Plants & Trees'], true)
+                && strcasecmp((string) Arr::get($details, 'plant_kind', ''), 'Other') === 0
+                && (float) $item->unit_value <= 0
+            ) {
+                $name = trim((string) Arr::get($details, 'custom_plant_kind', '')) ?: 'Other';
+                throw ValidationException::withMessages([
+                    'items' => "Enter a positive unit value for custom plant/tree \"{$name}\" in the Appraisal & Valuation tab before approving.",
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Submit assessment for Municipal Assessor review.
+     */
+    public function submitForReview(Assessment $assessment, User $user, bool $notifyAssessor = true): Assessment
+    {
+        if (! in_array($assessment->status, ['Draft', 'Returned'], true)) {
+            throw ValidationException::withMessages(['status' => 'Only draft or returned assessments can be submitted.']);
+        }
+
+        $this->validateReadyForSubmission($assessment);
+
+        return DB::transaction(function () use ($assessment, $user, $notifyAssessor) {
+            $assessment->loadMissing('application');
             $prevStatus = $assessment->status;
             $assessment->update([
                 'status' => 'UnderReview',
@@ -593,7 +866,28 @@ class AssessmentWorkflowService
 
             $this->recordHistory($assessment, $prevStatus, 'UnderReview', $user, 'Assessment submitted for Municipal Assessor review');
 
-            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories']);
+            $this->audit->log(
+                $user,
+                'Submitted Assessment for Review',
+                $prevStatus,
+                'UnderReview',
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application?->intake_ref ?? $assessment->pin,
+            );
+
+            if ($notifyAssessor && $assessment->application) {
+                $app = $assessment->application;
+                $this->notifications->notifyRole(
+                    UserRole::MunicipalAssessor,
+                    "Assessment Ready for Review ({$app->intake_ref})",
+                    "{$user->full_name} submitted appraisal for {$app->taxpayer_name} ({$app->barangay}, AV ₱".number_format((float) $assessment->total_assessed_value, 2).').',
+                    'assessment_pending',
+                    "/assessor/assessments?applicationId={$app->id}",
+                );
+            }
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
         });
     }
 
@@ -606,7 +900,10 @@ class AssessmentWorkflowService
             throw ValidationException::withMessages(['status' => 'Only assessments under review can be approved.']);
         }
 
+        $this->validateReadyForAssessorApproval($assessment);
+
         return DB::transaction(function () use ($assessment, $assessor, $remarks) {
+            $assessment->loadMissing('application');
             $prevStatus = $assessment->status;
             $assessment->update([
                 'status' => 'Approved',
@@ -615,22 +912,71 @@ class AssessmentWorkflowService
                 'remarks' => $remarks ?: 'Assessment approved by Municipal Assessor',
             ]);
 
-            $this->recordHistory($assessment, $prevStatus, 'Approved', $assessor, $remarks ?: 'Approved by Municipal Assessor - awaiting authorization');
+            $this->recordHistory($assessment, $prevStatus, 'Approved', $assessor, $remarks ?: 'Approved by Municipal Assessor');
 
-            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories']);
+            $this->audit->log(
+                $assessor,
+                'Approved Assessment',
+                $prevStatus,
+                'Approved',
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application?->intake_ref ?? $assessment->pin,
+            );
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
+        });
+    }
+
+    /**
+     * Single-step unified Municipal Assessor approval + Tax Declaration authorization.
+     */
+    public function approveAndAuthorize(
+        Assessment $assessment,
+        User $assessor,
+        string $remarks = '',
+        bool $notifyParties = true,
+    ): TaxDeclaration {
+        if (! in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
+            throw ValidationException::withMessages([
+                'status' => 'Only assessments under review or awaiting authorization can be approved and issued a Tax Declaration.',
+            ]);
+        }
+
+        $this->validateReadyForAssessorApproval($assessment);
+
+        return DB::transaction(function () use ($assessment, $assessor, $remarks, $notifyParties) {
+            if ($assessment->status === 'UnderReview') {
+                $assessment->update([
+                    'status' => 'Approved',
+                    'reviewed_by' => $assessor->id,
+                    'reviewed_at' => now(),
+                    'remarks' => $remarks ?: 'Assessment approved and authorized by Municipal Assessor',
+                ]);
+                $this->recordHistory(
+                    $assessment,
+                    'UnderReview',
+                    'Approved',
+                    $assessor,
+                    $remarks ?: 'Approved by Municipal Assessor',
+                );
+            }
+
+            return $this->authorize($assessment->fresh(), $assessor, $notifyParties);
         });
     }
 
     /**
      * Return assessment back to Clerk for corrections (Municipal Assessor).
      */
-    public function returnToClerk(Assessment $assessment, User $assessor, string $reason): Assessment
+    public function returnToClerk(Assessment $assessment, User $assessor, string $reason, bool $notifyClerk = true): Assessment
     {
-        if ($assessment->status !== 'UnderReview') {
+        if (! in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
             throw ValidationException::withMessages(['status' => 'Only assessments under review can be returned.']);
         }
 
-        return DB::transaction(function () use ($assessment, $assessor, $reason) {
+        return DB::transaction(function () use ($assessment, $assessor, $reason, $notifyClerk) {
+            $assessment->loadMissing('application');
             $prevStatus = $assessment->status;
             $assessment->update([
                 'status' => 'Returned',
@@ -641,20 +987,42 @@ class AssessmentWorkflowService
 
             $this->recordHistory($assessment, $prevStatus, 'Returned', $assessor, "Returned to Clerk: {$reason}");
 
-            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories']);
+            $this->audit->log(
+                $assessor,
+                'Returned Assessment to Clerk',
+                $prevStatus,
+                "Returned — {$reason}",
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application?->intake_ref ?? $assessment->pin,
+            );
+
+            if ($notifyClerk && $assessment->application) {
+                $app = $assessment->application;
+                $this->notifications->notifyRole(
+                    UserRole::AssessmentClerk,
+                    "Assessment Returned for Correction ({$app->intake_ref})",
+                    "Municipal Assessor {$assessor->full_name} returned appraisal for {$app->taxpayer_name}: {$reason}",
+                    'assessment_returned',
+                    "/clerk/assessments?applicationId={$app->id}",
+                );
+            }
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
         });
     }
 
     /**
      * Reject assessment (Municipal Assessor).
      */
-    public function reject(Assessment $assessment, User $assessor, string $reason): Assessment
+    public function reject(Assessment $assessment, User $assessor, string $reason, bool $notifyClerk = true): Assessment
     {
-        if ($assessment->status !== 'UnderReview') {
+        if (! in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
             throw ValidationException::withMessages(['status' => 'Only assessments under review can be rejected.']);
         }
 
-        return DB::transaction(function () use ($assessment, $assessor, $reason) {
+        return DB::transaction(function () use ($assessment, $assessor, $reason, $notifyClerk) {
+            $assessment->loadMissing('application');
             $prevStatus = $assessment->status;
             $assessment->update([
                 'status' => 'Rejected',
@@ -665,22 +1033,94 @@ class AssessmentWorkflowService
 
             $this->recordHistory($assessment, $prevStatus, 'Rejected', $assessor, "Rejected: {$reason}");
 
-            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories']);
+            $this->audit->log(
+                $assessor,
+                'Rejected Assessment',
+                $prevStatus,
+                "Rejected — {$reason}",
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application?->intake_ref ?? $assessment->pin,
+            );
+
+            if ($notifyClerk && $assessment->application) {
+                $app = $assessment->application;
+                $this->notifications->notifyRole(
+                    UserRole::AssessmentClerk,
+                    "Assessment Rejected ({$app->intake_ref})",
+                    "Municipal Assessor {$assessor->full_name} rejected appraisal for {$app->taxpayer_name}: {$reason}",
+                    'assessment_rejected',
+                    "/clerk/assessments?applicationId={$app->id}",
+                );
+            }
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
+        });
+    }
+
+    /**
+     * Reopen a Rejected assessment back to Draft on an Active property so it is never permanently deadlocked.
+     */
+    public function reopenRejected(Assessment $assessment, User $user): Assessment
+    {
+        if ($assessment->status !== 'Rejected') {
+            throw ValidationException::withMessages([
+                'status' => 'Only rejected assessments can be reopened into a draft.',
+            ]);
+        }
+
+        $assessment->loadMissing('application');
+        if ($assessment->application?->status !== ApplicationStatus::Active) {
+            throw ValidationException::withMessages([
+                'application' => 'Only assessments on Active registered properties can be reopened.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($assessment, $user) {
+            $assessment->update([
+                'status' => 'Draft',
+                'remarks' => 'Reopened to Draft for revised appraisal',
+            ]);
+
+            $this->recordHistory($assessment, 'Rejected', 'Draft', $user, 'Rejected assessment reopened to Draft by '.$user->role->value);
+
+            $this->audit->log(
+                $user,
+                'Reopened Rejected Assessment',
+                'Rejected',
+                'Draft',
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application?->intake_ref ?? $assessment->pin,
+            );
+
+            return $assessment->fresh(['items', 'taxDeclaration', 'statusHistories.actor']);
         });
     }
 
     /**
      * Authorize final assessment and issue official Tax Declaration (Municipal Assessor).
      */
-    public function authorize(Assessment $assessment, User $assessor): TaxDeclaration
+    public function authorize(Assessment $assessment, User $assessor, bool $notifyParties = true): TaxDeclaration
     {
         if ($assessment->status !== 'Approved') {
             throw ValidationException::withMessages(['status' => 'Assessment must be approved before authorizing final Tax Declaration.']);
         }
 
-        return DB::transaction(function () use ($assessment, $assessor) {
+        $this->validateReadyForAssessorApproval($assessment);
+
+        return DB::transaction(function () use ($assessment, $assessor, $notifyParties) {
+            $assessment->loadMissing(['application.property', 'application.propertyDetail', 'application.location']);
+            $app = $assessment->application;
             $prevStatus = $assessment->status;
+
+            $syncedPin = $app->property?->pin ?: ($app->propertyDetail?->pin ?: $assessment->pin);
+            $syncedArp = $app->property?->arp_number ?: ($assessment->arp_number ?: ($app->propertyDetail?->arp_number ?? ''));
+
             $assessment->update([
+                'property_id' => $app->property_id ?? $assessment->property_id,
+                'pin' => $syncedPin,
+                'arp_number' => $syncedArp,
                 'status' => 'Authorized',
                 'authorized_by' => $assessor->id,
                 'authorized_at' => now(),
@@ -694,16 +1134,15 @@ class AssessmentWorkflowService
                 ->value('td_number');
             $seq = $last ? ((int) substr($last, -4)) + 1 : 1;
             $tdNumber = sprintf('TD-%s-%04d', $year, $seq);
-            $app = $assessment->application;
 
             /** @var TaxDeclaration $td */
             $td = TaxDeclaration::updateOrCreate(
                 ['assessment_id' => $assessment->id],
                 [
                     'td_number' => $tdNumber,
-                    'previous_td_number' => $app->propertyDetail?->arp_number ?? null,
+                    'previous_td_number' => $syncedArp !== '' ? $syncedArp : null,
                     'owner_name' => $app->taxpayer_name,
-                    'barangay' => $app->barangay,
+                    'barangay' => $app->location?->barangay ?: $app->barangay,
                     'total_market_value' => $assessment->total_market_value,
                     'total_assessed_value' => $assessment->total_assessed_value,
                     'effectivity_date' => now()->toDateString(),
@@ -718,27 +1157,74 @@ class AssessmentWorkflowService
             ]);
 
             if ($app->property) {
-                $app->property->update([
+                $isExempt = $assessment->taxability_status === 'Exempt';
+                $propertyUpdate = [
                     'taxability_status' => $assessment->taxability_status ?: 'Taxable',
-                ]);
+                ];
+                if ($app->tax_exempt) {
+                    $propertyUpdate['exemption_claim_status'] = $isExempt
+                        ? ExemptionClaimStatus::VerifiedClaim
+                        : ExemptionClaimStatus::NotEstablished;
+                    $app->update([
+                        'exemption_claim_status' => $propertyUpdate['exemption_claim_status'],
+                    ]);
+                }
+                $app->property->update($propertyUpdate);
             }
 
             $this->recordHistory($assessment, $prevStatus, 'Authorized', $assessor, "Authorized Tax Declaration {$tdNumber}");
+
+            $this->audit->log(
+                $assessor,
+                'Authorized Tax Declaration',
+                $prevStatus,
+                "{$tdNumber} ({$assessment->taxability_status}, AV ₱".number_format((float) $td->total_assessed_value, 2).')',
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $tdNumber,
+                newValues: [
+                    'td_number' => $tdNumber,
+                    'pin' => $syncedPin,
+                    'taxability_status' => $assessment->taxability_status,
+                    'total_market_value' => $td->total_market_value,
+                    'total_assessed_value' => $td->total_assessed_value,
+                ],
+            );
 
             // Automatically generate annual Tax Bill and initial Statement of Account after appraisal authorization
             if ($assessment->taxability_status !== 'Exempt' && (float) $td->total_assessed_value > 0) {
                 try {
                     $this->billingService->generateBillsForTaxDeclaration($td, $assessor);
-                } catch (\Throwable $e) {
-                    \Illuminate\Support\Facades\Log::warning("Failed to auto-generate tax bill for {$tdNumber}: {$e->getMessage()}");
+                } catch (Throwable $e) {
+                    Log::warning("Failed to auto-generate tax bill for {$tdNumber}: {$e->getMessage()}");
                 }
 
                 try {
                     $this->billingService->generateStatementOfAccount($td, $assessor, [
-                        'remarks' => 'Auto-generated upon assessment approval',
+                        'remarks' => 'Auto-generated upon assessment authorization',
                     ]);
-                } catch (\Throwable $e) {
-                    \Illuminate\Support\Facades\Log::warning("Failed to auto-generate SOA for {$tdNumber}: {$e->getMessage()}");
+                } catch (Throwable $e) {
+                    Log::warning("Failed to auto-generate SOA for {$tdNumber}: {$e->getMessage()}");
+                }
+            }
+
+            if ($notifyParties) {
+                $this->notifications->notifyRole(
+                    UserRole::AssessmentClerk,
+                    "Tax Declaration Issued ({$tdNumber})",
+                    "Municipal Assessor {$assessor->full_name} authorized {$tdNumber} for {$app->taxpayer_name} (PIN {$syncedPin}, {$assessment->taxability_status}).",
+                    'assessment_authorized',
+                    "/clerk/assessments?applicationId={$app->id}",
+                );
+
+                if ($app->taxpayer_id) {
+                    $this->notifications->notifyTaxpayer(
+                        $app->taxpayer_id,
+                        "Tax Declaration Issued ({$tdNumber})",
+                        "Official Tax Declaration {$tdNumber} has been issued for your property (PIN: {$syncedPin}, Assessed Value: ₱".number_format((float) $td->total_assessed_value, 2).').',
+                        'assessment_authorized',
+                        "/taxpayer/declarations/{$app->id}",
+                    );
                 }
             }
 
@@ -757,8 +1243,36 @@ class AssessmentWorkflowService
         $prevAv = (float) $assessment->total_assessed_value;
 
         $factor = 1 + ($adjustmentPct / 100.0);
-        $newMv = round($prevMv * $factor, 2);
-        $newAv = round($prevAv * $factor, 2);
+        $assessment->loadMissing(['items', 'application.location']);
+
+        $scaledItems = $assessment->items->map(function (AssessmentItem $item) use ($factor) {
+            $details = $item->details ?? [];
+            $details['manual_unit_value'] = true;
+
+            return [
+                'item_type' => $item->item_type,
+                'classification' => $item->classification,
+                'actual_use' => $item->actual_use,
+                'area_sqm' => (float) $item->area_sqm,
+                'unit_value' => round((float) $item->unit_value * $factor, 2),
+                'adjustment_factor_pct' => (float) $item->adjustment_factor_pct,
+                'assessment_level_pct' => (float) $item->assessment_level_pct,
+                'details' => $details,
+            ];
+        })->all();
+
+        if (count($scaledItems) > 0) {
+            $computed = $this->calculator->computeTotals(
+                $scaledItems,
+                $assessment->taxability_status === 'Taxable',
+                ['barangay' => $assessment->application?->location?->barangay ?: ($assessment->application?->barangay ?? '')],
+            );
+            $newMv = (float) $computed['total_market_value'];
+            $newAv = (float) $computed['total_assessed_value'];
+        } else {
+            $newMv = round($prevMv * $factor, 2);
+            $newAv = round($prevAv * $factor, 2);
+        }
 
         $diffMv = round($newMv - $prevMv, 2);
         $diffAv = round($newAv - $prevAv, 2);
@@ -785,10 +1299,16 @@ class AssessmentWorkflowService
     }
 
     /**
-     * Create a Reassessment request (Clerk or Assessor).
+     * Create a Reassessment request (Clerk or Assessor) — strictly on Authorized assessments only.
      */
     public function createReassessment(Assessment $assessment, array $payload, User $user): Reassessment
     {
+        if ($assessment->status !== 'Authorized') {
+            throw ValidationException::withMessages([
+                'status' => 'Reassessments can only be initiated on Authorized assessments with an issued Tax Declaration.',
+            ]);
+        }
+
         $preview = $this->previewReassessment($assessment, $payload);
         $currentYear = (int) now()->year;
         $currentQuarter = (int) ceil(now()->month / 3);
@@ -803,6 +1323,7 @@ class AssessmentWorkflowService
         }
 
         return DB::transaction(function () use ($assessment, $payload, $preview, $user) {
+            $assessment->loadMissing('application');
             $reassessment = Reassessment::create([
                 'assessment_id' => $assessment->id,
                 'application_id' => $assessment->application_id,
@@ -853,12 +1374,34 @@ class AssessmentWorkflowService
                 '/assessor/assessments'
             );
 
+            $this->audit->log(
+                $user,
+                'Requested Reassessment',
+                'MV ₱'.number_format((float) $preview['previous_market_value'], 2),
+                "{$reassessment->reassessment_type} {$reassessment->adjustment_pct}% → MV ₱".number_format((float) $preview['new_market_value'], 2),
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->application?->intake_ref ?? $assessment->pin,
+            );
+
+            if ($assessment->application) {
+                $app = $assessment->application;
+                $this->notifications->notifyRole(
+                    UserRole::MunicipalAssessor,
+                    "Reassessment Requested ({$app->intake_ref})",
+                    "{$user->full_name} requested a {$reassessment->reassessment_type} ({$reassessment->adjustment_pct}%) reassessment for {$app->taxpayer_name}.",
+                    'reassessment_pending',
+                    "/assessor/assessments?applicationId={$app->id}",
+                );
+            }
+
             return $reassessment->fresh(['creator', 'approver', 'assessment']);
         });
     }
 
     /**
      * Approve and apply a Reassessment (Municipal Assessor).
+     * Enforces separation of duties (cannot self-approve) and recalculates statutory assessment levels.
      */
     public function approveReassessment(Reassessment $reassessment, User $assessor, ?string $remarks = null): Reassessment
     {
@@ -868,33 +1411,49 @@ class AssessmentWorkflowService
             ]);
         }
 
-        return DB::transaction(function () use ($reassessment, $assessor, $remarks) {
-            $assessment = $reassessment->assessment;
+        if ($reassessment->created_by && $reassessment->created_by === $assessor->id) {
+            throw ValidationException::withMessages([
+                'approver' => 'You cannot approve a reassessment request that you initiated yourself.',
+            ]);
+        }
+
+        $assessment = $reassessment->assessment;
+        if (! $assessment || $assessment->status !== 'Authorized') {
+            throw ValidationException::withMessages([
+                'status' => 'Reassessments can only be applied to Authorized assessments.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($reassessment, $assessment, $assessor, $remarks) {
+            $assessment->loadMissing(['items', 'taxDeclaration', 'application.location']);
             $factor = 1 + ($reassessment->adjustment_pct / 100.0);
 
-            // Scale assessment items proportionally
             foreach ($assessment->items as $item) {
+                $details = $item->details ?? [];
+                $details['manual_unit_value'] = true;
                 $item->unit_value = round((float) $item->unit_value * $factor, 2);
-                $item->base_market_value = round((float) $item->base_market_value * $factor, 2);
-                $item->market_value = round((float) $item->market_value * $factor, 2);
-                $item->assessed_value = round((float) $item->assessed_value * $factor, 2);
+                $item->details = $details;
                 $item->save();
             }
 
-            // Update assessment overall values
-            $assessment->total_market_value = $reassessment->new_market_value;
-            $assessment->total_assessed_value = $reassessment->new_assessed_value;
-            $assessment->save();
 
-            // If Tax Declaration exists, update its values
+
+            $assessment->update([
+                'effective_year' => $reassessment->effective_year,
+                'effective_quarter' => $reassessment->effective_quarter,
+            ]);
+
+            // Update active Tax Declaration values
             if ($assessment->taxDeclaration) {
                 $assessment->taxDeclaration->update([
-                    'total_market_value' => $reassessment->new_market_value,
-                    'total_assessed_value' => $reassessment->new_assessed_value,
+                    'total_market_value' => $computed['total_market_value'],
+                    'total_assessed_value' => $computed['total_assessed_value'],
                 ]);
             }
 
             $reassessment->update([
+                'new_market_value' => $computed['total_market_value'],
+                'new_assessed_value' => $computed['total_assessed_value'],
                 'status' => 'Approved',
                 'approved_by' => $assessor->id,
                 'approved_at' => now(),
@@ -919,7 +1478,17 @@ class AssessmentWorkflowService
                 $assessment->status,
                 $assessment->status,
                 $assessor,
-                "Reassessment approved & applied: {$reassessment->reassessment_type} of {$reassessment->adjustment_pct}%. MV updated to ₱" . number_format((float)$reassessment->new_market_value, 2)
+                "Reassessment approved & applied: {$reassessment->reassessment_type} of {$reassessment->adjustment_pct}%. MV updated to ₱".number_format((float) $computed['total_market_value'], 2)
+            );
+
+            $this->audit->log(
+                $assessor,
+                'Approved Reassessment',
+                'MV ₱'.number_format((float) $reassessment->previous_market_value, 2),
+                'MV ₱'.number_format((float) $computed['total_market_value'], 2).' / AV ₱'.number_format((float) $computed['total_assessed_value'], 2),
+                entityType: 'Assessment',
+                entityId: $assessment->id,
+                entityRef: $assessment->taxDeclaration?->td_number ?? $assessment->application?->intake_ref,
             );
             $this->notifications->notifyTaxpayer(
                 $assessment->application?->taxpayer_id,
@@ -928,6 +1497,26 @@ class AssessmentWorkflowService
                 'declaration_change_approved',
                 '/taxpayer/portal'
             );
+
+            if ($assessment->application) {
+                $app = $assessment->application;
+                $this->notifications->notifyRole(
+                    UserRole::AssessmentClerk,
+                    "Reassessment Approved ({$app->intake_ref})",
+                    "Municipal Assessor {$assessor->full_name} approved the {$reassessment->reassessment_type} ({$reassessment->adjustment_pct}%) reassessment for {$app->taxpayer_name}.",
+                    'reassessment_approved',
+                    "/clerk/assessments?applicationId={$app->id}",
+                );
+                if ($app->taxpayer_id) {
+                    $this->notifications->notifyTaxpayer(
+                        $app->taxpayer_id,
+                        "Property Reassessment Applied ({$app->intake_ref})",
+                        "A {$reassessment->reassessment_type} ({$reassessment->adjustment_pct}%) reassessment has been approved for your property. New Assessed Value: ₱".number_format((float) $computed['total_assessed_value'], 2).'.',
+                        'reassessment_approved',
+                        "/taxpayer/declarations/{$app->id}",
+                    );
+                }
+            }
 
             return $reassessment->fresh(['creator', 'approver', 'assessment']);
         });
@@ -945,6 +1534,7 @@ class AssessmentWorkflowService
         }
 
         return DB::transaction(function () use ($reassessment, $assessor, $reason) {
+            $reassessment->loadMissing('assessment.application');
             $reassessment->update([
                 'status' => 'Rejected',
                 'approved_by' => $assessor->id,
@@ -975,8 +1565,67 @@ class AssessmentWorkflowService
                 "Reassessment rejected: {$reason}"
             );
 
+            $this->audit->log(
+                $assessor,
+                'Rejected Reassessment',
+                'Pending',
+                "Rejected — {$reason}",
+                entityType: 'Assessment',
+                entityId: $reassessment->assessment_id,
+                entityRef: $reassessment->assessment->application?->intake_ref ?? $reassessment->assessment->pin,
+            );
+
+            if ($reassessment->assessment->application) {
+                $app = $reassessment->assessment->application;
+                $this->notifications->notifyRole(
+                    UserRole::AssessmentClerk,
+                    "Reassessment Rejected ({$app->intake_ref})",
+                    "Municipal Assessor {$assessor->full_name} rejected the reassessment request for {$app->taxpayer_name}: {$reason}",
+                    'reassessment_rejected',
+                    "/clerk/assessments?applicationId={$app->id}",
+                );
+            }
+
             return $reassessment->fresh(['creator', 'approver', 'assessment']);
         });
+    }
+
+    /**
+     * Recalculate all items and update assessment totals in-place.
+     */
+    private function recomputeAndPersistTotals(Assessment $assessment): array
+    {
+        $itemsData = $assessment->items()->get()->map(fn (AssessmentItem $item) => [
+            'id' => $item->id,
+            'item_type' => $item->item_type,
+            'classification' => $item->classification,
+            'actual_use' => $item->actual_use,
+            'area_sqm' => (float) $item->area_sqm,
+            'unit_value' => (float) $item->unit_value,
+            'adjustment_factor_pct' => (float) $item->adjustment_factor_pct,
+            'assessment_level_pct' => (float) $item->assessment_level_pct,
+            'details' => $item->details ?? [],
+        ])->all();
+
+        $barangay = $assessment->application?->location?->barangay
+            ?: ($assessment->application?->barangay ?? '');
+
+        $computed = $this->calculator->computeTotals(
+            $itemsData,
+            $assessment->taxability_status === 'Taxable',
+            ['barangay' => $barangay],
+        );
+
+        foreach ($computed['items'] as $index => $computedItem) {
+            $assessment->items()->whereKey($itemsData[$index]['id'])->update($computedItem);
+        }
+
+        $assessment->update([
+            'total_market_value' => $computed['total_market_value'],
+            'total_assessed_value' => $computed['total_assessed_value'],
+        ]);
+
+        return $computed;
     }
 
     private function recordHistory(Assessment $assessment, ?string $from, string $to, User $actor, string $remarks = ''): void

@@ -118,7 +118,7 @@ class NoticeDocumentService
      */
     public function generateApprovalNotice(Application $application, User $assessor, string $pin): ?array
     {
-        $application->loadMissing(['propertyDetail', 'location', 'property']);
+        $application->loadMissing(['propertyDetail', 'location', 'property', 'assessment.taxDeclaration']);
 
         $ref = $this->paths->applicationRefSegment($application);
         $dateStamp = now()->format('Ymd');
@@ -127,22 +127,29 @@ class NoticeDocumentService
         $arp = $application->property?->arp_number ?: ($application->propertyDetail?->arp_number ?: 'Pending');
         $area = $application->propertyDetail?->total_area ?? 0;
         $unit = $application->propertyDetail?->area_unit ?? 'sq.m';
+        $assessment = $application->assessment;
+        $td = $assessment?->taxDeclaration;
+        $tdNumber = $td?->td_number ?: 'Pending';
+        $mvFormatted = $td ? '₱'.number_format((float) $td->total_market_value, 2) : ($assessment ? '₱'.number_format((float) $assessment->total_market_value, 2) : 'Pending');
+        $avFormatted = $td ? '₱'.number_format((float) $td->total_assessed_value, 2) : ($assessment ? '₱'.number_format((float) $assessment->total_assessed_value, 2) : 'Pending');
+        $taxability = $assessment?->taxability_status ?: ($application->property?->taxability_status ?: 'Taxable');
 
         $body = '
-            <p class="subtitle">Official Confirmation of Property Master Record Activation</p>
+            <p class="subtitle">Official Confirmation of Property Activation &amp; Tax Declaration Issuance</p>
             <table class="meta">
               <tr><th>Intake Reference</th><td><strong>'.e($application->intake_ref).'</strong></td><th>Date Approved</th><td>'.e(now()->format('F d, Y h:i A')).'</td></tr>
-              <tr><th>Assigned BLGF PIN</th><td><strong style="font-family:monospace;">'.e($pin).'</strong></td><th>ARP Number</th><td style="font-family:monospace;">'.e($arp).'</td></tr>
-              <tr><th>Registered Owner</th><td>'.e($application->taxpayer_name).'</td><th>Property Kind</th><td>'.e($application->propertyDetail?->property_kind ?: 'Land').'</td></tr>
-              <tr><th>Location</th><td>'.e($application->location?->barangay ?: $application->barangay).', Magarao, Camarines Sur</td><th>Declared Area</th><td>'.e((string) $area).' '.e($unit).'</td></tr>
-              <tr><th>Initial Taxability</th><td>'.e($application->property?->taxability_status ?: 'Taxable').'</td><th>Approved By</th><td>'.e($assessor->full_name).' (Municipal Assessor)</td></tr>
+              <tr><th>Assigned BLGF PIN</th><td><strong style="font-family:monospace;">'.e($pin).'</strong></td><th>Tax Declaration No.</th><td><strong style="font-family:monospace;">'.e($tdNumber).'</strong></td></tr>
+              <tr><th>Registered Owner</th><td>'.e($application->taxpayer_name).'</td><th>ARP / Previous TD</th><td style="font-family:monospace;">'.e($arp).'</td></tr>
+              <tr><th>Location</th><td>'.e($application->location?->barangay ?: $application->barangay).', Magarao, Camarines Sur</td><th>Property Kind &amp; Area</th><td>'.e($application->propertyDetail?->property_kind ?: 'Land').' · '.e((string) $area).' '.e($unit).'</td></tr>
+              <tr><th>Total Market Value</th><td><strong>'.e($mvFormatted).'</strong></td><th>Total Assessed Value</th><td><strong>'.e($avFormatted).'</strong></td></tr>
+              <tr><th>Official Taxability</th><td>'.e($taxability).'</td><th>Approved By</th><td>'.e($assessor->full_name).' (Municipal Assessor)</td></tr>
             </table>
             <div class="callout ok">
-              This property registration has been approved and entered into the Official Property Master Registry. An initial Draft Appraisal has been prepared for assessment and Tax Declaration issuance.
+              This property registration and appraisal have been approved by the Municipal Assessor, entered into the Official Property Master Registry, and issued official Tax Declaration <strong>'.e($tdNumber).'</strong>.
             </div>
         ';
 
-        return $this->persistNotice($application, $fileName, 'Approval Confirmation Notice', $body);
+        return $this->persistNotice($application, $fileName, 'Approval & Tax Declaration Confirmation', $body);
     }
 
     /**

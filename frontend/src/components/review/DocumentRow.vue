@@ -28,6 +28,12 @@
               Required
             </span>
             <span
+              v-else-if="isAdditionalFile"
+              class="px-1.5 py-0.5 rounded text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+            >
+              Additional File
+            </span>
+            <span
               v-else
               class="px-1.5 py-0.5 rounded text-[11px] font-medium bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
             >
@@ -109,7 +115,11 @@
             class="px-3 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/40 hover:bg-red-100 dark:hover:bg-red-900/60 border border-red-200 dark:border-red-800 disabled:opacity-50 rounded-lg transition"
             @click="$emit('reject', document)"
           >
-            Reject
+            {{
+              reviewByException && document.uploadStatus === 'Verified'
+                ? 'Override / Reject'
+                : rejectLabel
+            }}
           </button>
         </template>
 
@@ -154,29 +164,43 @@
 import { computed, ref } from 'vue'
 import { DocumentIcon, EyeIcon } from '@heroicons/vue/24/outline'
 import type { PropertyDocument } from '@/stores/property'
-import { formatDocumentStatusLabel, getDocumentDisplayMeta } from '@/constants/documents'
+import { documentSlotIndex, formatDocumentStatusLabel, getDocumentDisplayMeta } from '@/constants/documents'
 import { formatFileSize, isDocumentViewable } from '@/utils/documents'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 
 interface Props {
   document: PropertyDocument
   titleType?: string
+  buildingCount?: number
+  plantsTreesCount?: number
   showVerify?: boolean
   showFlagOnly?: boolean
+  reviewByException?: boolean
+  rejectLabel?: string
   required?: boolean
   busy?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   titleType: '',
+  buildingCount: 1,
+  plantsTreesCount: 0,
   showVerify: false,
   showFlagOnly: false,
+  reviewByException: false,
+  rejectLabel: 'Reject',
   required: false,
   busy: false,
 })
 
+const isAdditionalFile = computed(() => documentSlotIndex(props.document.type) !== null)
+
 const displayTitle = computed(
-  () => getDocumentDisplayMeta(props.document.type, props.titleType).displayName,
+  () =>
+    getDocumentDisplayMeta(props.document.type, props.titleType, {
+      buildingCount: props.buildingCount,
+      plantsTreesCount: props.plantsTreesCount,
+    }).displayName,
 )
 
 defineEmits<{

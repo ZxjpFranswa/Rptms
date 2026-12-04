@@ -259,79 +259,7 @@
         No reassessments have been recorded for this property yet.
       </div>
 
-      <div v-else class="overflow-x-auto rounded-xl border border-gray-200">
-        <table class="w-full min-w-[900px] text-left text-xs">
-          <thead class="bg-gray-50 text-gray-600 border-b border-gray-200">
-            <tr>
-              <th class="p-3">Change / Reason</th>
-              <th class="p-3">Requested</th>
-              <th class="p-3">Effective Period</th>
-              <th class="p-3 text-right">Market Value</th>
-              <th class="p-3 text-right">Assessed Value</th>
-              <th class="p-3">Progress</th>
-              <th class="p-3 text-right">Review</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-gray-100 bg-white">
-            <tr v-for="r in reassessments" :key="r.id" class="hover:bg-gray-50">
-              <td class="p-3">
-                <span :class="r.reassessment_type === 'Increase' ? 'text-emerald-700' : 'text-rose-700'" class="font-bold">
-                  {{ r.reassessment_type }} {{ Number(r.adjustment_pct) >= 0 ? '+' : '' }}{{ r.adjustment_pct }}%
-                </span>
-                <p class="mt-1 font-semibold text-gray-900">{{ r.reason }}</p>
-                <p v-if="r.remarks" class="mt-1 text-gray-500">{{ r.remarks }}</p>
-              </td>
-              <td class="p-3 whitespace-nowrap text-gray-600">
-                {{ r.creator?.full_name ?? 'Clerk' }}<br />{{ formatDate(r.created_at) }}
-              </td>
-              <td class="p-3 whitespace-nowrap">Tax year {{ r.effective_year }} Q{{ r.effective_quarter }}</td>
-              <td class="p-3 text-right whitespace-nowrap">
-                {{ peso(r.previous_market_value) }}<br />
-                <strong class="text-gray-900">{{ peso(r.new_market_value) }}</strong>
-              </td>
-              <td class="p-3 text-right whitespace-nowrap">
-                {{ peso(r.previous_assessed_value) }}<br />
-                <strong class="text-emerald-700">{{ peso(r.new_assessed_value) }}</strong>
-              </td>
-              <td class="p-3">
-                <span
-                  :class="[
-                    'px-2 py-1 rounded-full text-[11px] font-semibold',
-                    (r.declaration_change?.status ?? r.status) === 'Applied'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : (r.declaration_change?.status ?? r.status) === 'Scheduled'
-                      ? 'bg-blue-100 text-blue-800'
-                      : (r.declaration_change?.status ?? r.status) === 'Rejected'
-                      ? 'bg-red-100 text-red-700'
-                      : 'bg-amber-100 text-amber-800',
-                  ]"
-                >
-                  {{ r.declaration_change?.status ?? r.status }}
-                </span>
-                <p v-if="r.approver" class="mt-1 text-gray-500">Reviewed by {{ r.approver.full_name }}</p>
-              </td>
-              <td class="p-3 text-right whitespace-nowrap">
-                <div v-if="role === 'assessor' && r.status === 'Pending'" class="flex justify-end gap-1">
-                  <button
-                    type="button"
-                    class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-semibold"
-                    @click="approve(r)"
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    class="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg font-semibold"
-                    @click="reject(r)"
-                  >
-                    Reject
-                  </button>
-                </div>
-                <span v-else class="text-gray-400">—</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+
       </div>
     </div>
   </div>
@@ -339,6 +267,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import {
   approveReassessmentApi,
   createReassessmentApi,
@@ -356,6 +285,7 @@ interface Props {
 
 const props = defineProps<Props>()
 const emit = defineEmits<{ (e: 'updated'): void }>()
+const authStore = useAuthStore()
 
 const loading = ref(false)
 const submitting = ref(false)
@@ -366,7 +296,9 @@ const reassessments = ref<Reassessment[]>([])
 const currentYear = new Date().getFullYear()
 const currentQuarter = Math.ceil((new Date().getMonth() + 1) / 3)
 
-const canCreate = computed(() => props.role !== 'admin')
+const canCreate = computed(() => props.role === 'clerk' || props.role === 'assessor')
+const isSelfCreated = (r: Reassessment) =>
+  Boolean(r.creator?.id && authStore.currentUser?.id && r.creator.id === authStore.currentUser.id)
 
 const currentAnnualTax = computed(() => round(props.currentAssessedValue * 0.02, 2))
 

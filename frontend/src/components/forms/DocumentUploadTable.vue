@@ -79,8 +79,17 @@
               <td class="px-4 py-3 align-top">
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="font-semibold text-gray-900 dark:text-white">{{ getDocumentDisplayMeta(doc.type, titleType).displayName }}</span>
-                  <span class="inline-block px-1.5 py-0.5 rounded text-[11px] font-semibold bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300">
+                  <span
+                    v-if="isRequired(doc.type)"
+                    class="inline-block px-1.5 py-0.5 rounded text-[11px] font-semibold bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
+                  >
                     Required
+                  </span>
+                  <span
+                    v-else
+                    class="inline-block px-1.5 py-0.5 rounded text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+                  >
+                    Additional File
                   </span>
                   <span
                     v-if="doc.version && doc.version > 1"
@@ -94,14 +103,14 @@
                   v-if="doc.uploadStatus === 'Rejected'"
                   class="mt-2 p-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200"
                 >
-                  <span class="font-semibold">Assessor rejection reason:</span>
+                  <span class="font-semibold">Rejection reason:</span>
                   {{ doc.rejectionRemarks || 'Please upload a valid replacement document.' }}
                 </div>
                 <div
                   v-else-if="doc.uploadStatus === 'Verified' && doc.reviewRemarks"
                   class="mt-2 p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200"
                 >
-                  <span class="font-semibold">Assessor note:</span> {{ doc.reviewRemarks }}
+                  <span class="font-semibold">Verification note:</span> {{ doc.reviewRemarks }}
                 </div>
               </td>
 
@@ -174,6 +183,20 @@
                           class="hidden"
                           accept=".pdf,.jpg,.jpeg,.png,.webp"
                           @change="onFileInput(doc.type, $event)"
+                        />
+                      </label>
+
+                      <label
+                        v-if="doc.fileName && documentSlotIndex(doc.type) === null"
+                        class="cursor-pointer px-2 py-1 rounded-lg text-xs font-semibold border border-primary-300 dark:border-primary-700 text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/40 transition"
+                      >
+                        + Add File
+                        <input
+                          type="file"
+                          multiple
+                          class="hidden"
+                          accept=".pdf,.jpg,.jpeg,.png,.webp"
+                          @change="onAddAdditionalFile(doc.type, $event)"
                         />
                       </label>
 
@@ -277,14 +300,14 @@
                   v-if="doc.uploadStatus === 'Rejected'"
                   class="mt-2 p-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-800 dark:text-red-200"
                 >
-                  <span class="font-semibold">Assessor rejection reason:</span>
+                  <span class="font-semibold">Rejection reason:</span>
                   {{ doc.rejectionRemarks || 'Please upload a valid replacement document.' }}
                 </div>
                 <div
                   v-else-if="doc.uploadStatus === 'Verified' && doc.reviewRemarks"
                   class="mt-2 p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200"
                 >
-                  <span class="font-semibold">Assessor note:</span> {{ doc.reviewRemarks }}
+                  <span class="font-semibold">Verification note:</span> {{ doc.reviewRemarks }}
                 </div>
               </td>
 
@@ -357,6 +380,20 @@
                           class="hidden"
                           accept=".pdf,.jpg,.jpeg,.png,.webp"
                           @change="onFileInput(doc.type, $event)"
+                        />
+                      </label>
+
+                      <label
+                        v-if="doc.fileName && documentSlotIndex(doc.type) === null"
+                        class="cursor-pointer px-2 py-1 rounded-lg text-xs font-semibold border border-primary-300 dark:border-primary-700 text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/40 transition"
+                      >
+                        + Add File
+                        <input
+                          type="file"
+                          multiple
+                          class="hidden"
+                          accept=".pdf,.jpg,.jpeg,.png,.webp"
+                          @change="onAddAdditionalFile(doc.type, $event)"
                         />
                       </label>
 
@@ -511,8 +548,11 @@ import { ref, reactive, computed, onBeforeUnmount } from 'vue'
 import { ArrowUpTrayIcon, EyeIcon } from '@heroicons/vue/24/outline'
 import type { PropertyDocument } from '@/stores/property'
 import {
+  baseDocumentType,
+  documentSlotIndex,
   formatDocumentStatusLabel,
   getDocumentDisplayMeta,
+  indexedDocumentType,
   requiredDocumentTypesFor,
   todayIsoDate,
 } from '@/constants/documents'
@@ -524,6 +564,7 @@ import {
   removeDocumentFile,
   countUploadedDocuments,
   getVisibleDocuments,
+  isRepeatableDocumentBaseType,
   missingRequiredDocuments,
   isDocumentViewable,
 } from '@/utils/documents'
@@ -534,6 +575,7 @@ import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
 
 interface Props {
   readonly?: boolean
+  allowModifyVerified?: boolean
   applicationId?: string
   taxExempt?: boolean
   titleType?: string
@@ -546,6 +588,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   readonly: false,
+  allowModifyVerified: false,
   applicationId: undefined,
   taxExempt: false,
   titleType: '',
@@ -596,12 +639,20 @@ const requiredTypes = computed(() =>
       ),
 )
 const isRequired = (type: string) => requiredTypes.value.includes(type)
+const requiredBaseTypes = computed(() => new Set(requiredTypes.value.map(baseDocumentType)))
 
-const requiredDocs = computed(() => visibleDocs.value.filter((d) => isRequired(d.type)))
-const situationalDocs = computed(() => visibleDocs.value.filter((d) => !isRequired(d.type)))
+const requiredDocs = computed(() =>
+  visibleDocs.value.filter((d) => isRequired(d.type) || requiredBaseTypes.value.has(baseDocumentType(d.type))),
+)
+const situationalDocs = computed(() =>
+  visibleDocs.value.filter((d) => !isRequired(d.type) && !requiredBaseTypes.value.has(baseDocumentType(d.type))),
+)
 
 const canModify = (doc: PropertyDocument) =>
-  doc.uploadStatus === 'Pending' || doc.uploadStatus === 'Uploaded' || doc.uploadStatus === 'Rejected'
+  doc.uploadStatus === 'Pending' ||
+  doc.uploadStatus === 'Uploaded' ||
+  doc.uploadStatus === 'Rejected' ||
+  (props.allowModifyVerified && doc.uploadStatus === 'Verified')
 
 const modifiableSlots = computed(() => visibleDocs.value.filter((d) => canModify(d)))
 
@@ -674,26 +725,55 @@ const assignFile = async (type: string, file: File) => {
   }
 
   const index = model.value.findIndex((d) => d.type === type)
-  if (index === -1) {
+  if (index === -1 && !isRepeatableDocumentBaseType(baseDocumentType(type))) {
     uploadError.value = `Unknown document type: ${type}`
     return
   }
 
   busyType.value = type
   try {
+    const targetDoc: PropertyDocument =
+      index >= 0 ? model.value[index] : { type, uploadStatus: 'Pending' }
     const uploaded = await applyFileToDocument(
-      model.value[index],
+      targetDoc,
       file,
       props.applicationId,
       metaDrafts[type],
     )
     const updated = [...model.value]
-    updated[index] = uploaded
+    if (index >= 0) {
+      updated[index] = uploaded
+    } else {
+      updated.push(uploaded)
+    }
     model.value = updated
   } catch (e: unknown) {
     uploadError.value = parseApiError(e).message || 'Upload failed. Please try again.'
   } finally {
     busyType.value = null
+  }
+}
+
+const nextAdditionalSlotType = (baseType: string): string => {
+  const occupied = new Set<number>()
+  for (const d of model.value) {
+    if (baseDocumentType(d.type) === baseType && (d.fileName || d.uploadStatus !== 'Pending')) {
+      occupied.add(documentSlotIndex(d.type) ?? 1)
+    }
+  }
+  let idx = 2
+  while (occupied.has(idx) && idx < 50) idx++
+  return indexedDocumentType(baseType, idx)
+}
+
+const onAddAdditionalFile = async (docType: string, event: Event) => {
+  const input = event.target as HTMLInputElement
+  const files = input.files ? Array.from(input.files) : []
+  input.value = ''
+  const base = baseDocumentType(docType)
+  for (const file of files) {
+    const slotType = nextAdditionalSlotType(base)
+    await assignFile(slotType, file)
   }
 }
 

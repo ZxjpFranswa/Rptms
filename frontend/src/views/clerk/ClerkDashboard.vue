@@ -16,7 +16,7 @@
               v-if="(summary.readyForFastTrack ?? 0) > 0"
               class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200"
             >
-              ⚡ {{ summary.readyForFastTrack }} Ready for 1-Click Fast-Track
+              ✓ {{ summary.readyForFastTrack }} Ready for Assessor
             </span>
             <span
               v-if="(summary.overduePendingIntake ?? 0) > 0"
@@ -26,7 +26,7 @@
             </span>
           </p>
           <p class="text-xs text-indigo-800 dark:text-indigo-300 mt-0.5">
-            Clean submissions automatically pass BLGF duplicate screening and can be forwarded to the Municipal Assessor in 1 click.
+            Open each online filing in the Registration &amp; Appraisal Wizard to verify uploaded documents, assign the BLGF PIN, and compute the appraisal before forwarding to the Municipal Assessor.
           </p>
         </div>
       </div>
@@ -134,7 +134,7 @@
             to="/clerk/new-registration"
             class="flex items-center justify-between p-3 rounded-xl bg-primary-700 hover:bg-primary-800 text-white transition"
           >
-            <span class="text-sm font-semibold">+ Encode New Registration</span>
+            <span class="text-sm font-semibold">+ New Registration &amp; Appraisal</span>
             <span aria-hidden="true">→</span>
           </router-link>
           <router-link

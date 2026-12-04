@@ -103,6 +103,7 @@ class ApplicationResource extends JsonResource
                 $isOwnerDeclarant,
                 $checklistVersion,
                 $property?->property_kind ?? 'Land',
+                $technical?->effectiveBuildingCount($property?->property_kind ?? 'Land') ?? 1,
             ),
             'situationalDocuments' => DocumentTypes::situationalFor(
                 $titleType,
@@ -110,7 +111,9 @@ class ApplicationResource extends JsonResource
                 $isOwnerDeclarant,
                 $checklistVersion,
                 $property?->property_kind ?? 'Land',
-                is_array($technical?->plants_trees) && count($technical->plants_trees) > 0,
+                ($technical?->effectivePlantsTreesCount() ?? 0) > 0,
+                $technical?->effectiveBuildingCount($property?->property_kind ?? 'Land') ?? 1,
+                $technical?->effectivePlantsTreesCount() ?? 0,
             ),
             'propertyRecord' => $propertyMaster ? [
                 'id' => $propertyMaster->id,
@@ -129,6 +132,19 @@ class ApplicationResource extends JsonResource
                 'id' => $assessment->id,
                 'status' => $assessment->status,
                 'taxabilityStatus' => $assessment->taxability_status,
+                'exemptionReason' => $assessment->exemption_reason,
+                'totalMarketValue' => (float) $assessment->total_market_value,
+                'totalAssessedValue' => (float) $assessment->total_assessed_value,
+                'effectiveYear' => $assessment->effective_year,
+                'effectiveQuarter' => $assessment->effective_quarter,
+                'itemsCount' => $assessment->relationLoaded('items')
+                    ? $assessment->items->count()
+                    : $assessment->items()->count(),
+                'unpricedCustomPlantsCount' => $assessment->relationLoaded('items')
+                    ? $assessment->items->filter(fn ($i) => in_array($i->item_type, ['Plants/Trees', 'Plants & Trees'], true)
+                        && strcasecmp((string) ($i->details['plant_kind'] ?? ''), 'Other') === 0
+                        && (float) $i->unit_value <= 0)->count()
+                    : 0,
                 'tdNumber' => $assessment->relationLoaded('taxDeclaration')
                     ? $assessment->taxDeclaration?->td_number
                     : null,
@@ -190,7 +206,10 @@ class ApplicationResource extends JsonResource
                 'floors' => $technical->floors,
                 'buildingArea' => $technical->building_area,
                 'yearBuilt' => $technical->year_built,
+                'buildings' => $technical->resolvedBuildings(),
+                'declaredBuildingCount' => $technical->effectiveBuildingCount($property?->property_kind ?? 'Land'),
                 'plantsTrees' => $technical->plants_trees ?? [],
+                'declaredPlantsTreesCount' => $technical->effectivePlantsTreesCount(),
                 'pinStatus' => $technical->pin_status ?? 'Pending',
                 'mappingReference' => $technical->mapping_reference ?? '',
                 'ocularInspectionDate' => $technical->ocular_inspection_date?->format('Y-m-d') ?? '',

@@ -311,6 +311,20 @@ class BillingWorkflowTest extends TestCase
             'status' => 'Approved',
         ]);
 
+        $assessment->items()->create([
+            'item_type' => 'Land',
+            'classification' => 'Residential',
+            'actual_use' => 'Residential',
+            'area_sqm' => 400,
+            'unit_value' => 2000,
+            'base_market_value' => 800000,
+            'adjustment_factor_pct' => 0,
+            'market_value' => 800000,
+            'assessment_level_pct' => 50,
+            'assessed_value' => 400000,
+            'details' => [],
+        ]);
+
         $workflow = app(\App\Services\AssessmentWorkflowService::class);
         $td = $workflow->authorize($assessment, $assessor);
 

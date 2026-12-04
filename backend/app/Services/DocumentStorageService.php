@@ -26,8 +26,9 @@ class DocumentStorageService
         UploadedFile $file,
         ?User $uploader = null,
         array $meta = [],
+        bool $autoVerify = false,
     ): ApplicationDocument {
-        if (! in_array($type, DocumentTypes::ALL, true)) {
+        if (! DocumentTypes::isValidType($type)) {
             throw ValidationException::withMessages(['type' => 'Invalid document type.']);
         }
 
@@ -53,7 +54,7 @@ class DocumentStorageService
         $path = $stored['storage_path'];
 
         try {
-            return DB::transaction(function () use ($application, $type, $stored, $path, $hash, $uploader, $meta, $targetVersion) {
+            return DB::transaction(function () use ($application, $type, $stored, $path, $hash, $uploader, $meta, $targetVersion, $autoVerify) {
                 $existing = ApplicationDocument::query()
                     ->where('application_id', $application->id)
                     ->where('type', $type)
@@ -83,7 +84,7 @@ class DocumentStorageService
                 }
 
                 $document->fill([
-                    'upload_status' => DocumentUploadStatus::Uploaded,
+                    'upload_status' => $autoVerify ? DocumentUploadStatus::Verified : DocumentUploadStatus::Uploaded,
                     'file_name' => $stored['file_name'],
                     'original_file_name' => $stored['original_file_name'],
                     'file_size' => $stored['file_size'],
@@ -91,10 +92,10 @@ class DocumentStorageService
                     'storage_path' => $path,
                     'uploaded_at' => now(),
                     'uploaded_by' => $uploader?->id,
-                    'verified_by' => null,
-                    'verified_at' => null,
+                    'verified_by' => $autoVerify ? $uploader?->id : null,
+                    'verified_at' => $autoVerify ? now() : null,
                     'rejection_remarks' => null,
-                    'review_remarks' => null,
+                    'review_remarks' => $autoVerify ? 'Verified upon clerk counter upload' : null,
                     'document_ref_no' => $meta['documentRefNo'] ?? $document->document_ref_no,
                     'issued_date' => $meta['issuedDate'] ?? $document->issued_date,
                     'is_certified_true_copy' => array_key_exists('isCertifiedTrueCopy', $meta)
@@ -105,6 +106,10 @@ class DocumentStorageService
                     'is_current' => true,
                 ]);
                 $document->save();
+
+                if ($autoVerify) {
+                    $this->refreshApplicationVerificationStatus($application);
+                }
 
                 $fresh = $document->fresh(['uploader', 'verifier']);
 
@@ -134,13 +139,13 @@ class DocumentStorageService
      */
     public function updateMeta(Application $application, string $type, array $meta): ApplicationDocument
     {
-        if (! in_array($application->status, [ApplicationStatus::Draft, ApplicationStatus::Returned], true)) {
+        if (! in_array($application->status, [ApplicationStatus::Draft, ApplicationStatus::PendingIntake, ApplicationStatus::Returned], true)) {
             throw ValidationException::withMessages([
-                'status' => 'Document metadata can only be updated while an application is Draft or Returned.',
+                'status' => 'Document metadata can only be updated while an application is Draft, Pending Intake, or Returned.',
             ]);
         }
 
-        if (! in_array($type, DocumentTypes::ALL, true)) {
+        if (! DocumentTypes::isValidType($type)) {
             throw ValidationException::withMessages(['type' => 'Invalid document type.']);
         }
 
@@ -157,12 +162,6 @@ class DocumentStorageService
                 'upload_status' => DocumentUploadStatus::Pending,
                 'version' => 1,
                 'is_current' => true,
-            ]);
-        }
-
-        if ($document->upload_status === DocumentUploadStatus::Verified) {
-            throw ValidationException::withMessages([
-                'document' => 'Verified document metadata cannot be altered.',
             ]);
         }
 
@@ -185,9 +184,9 @@ class DocumentStorageService
 
     public function remove(Application $application, string $type): ApplicationDocument
     {
-        if (! in_array($application->status, [ApplicationStatus::Draft, ApplicationStatus::Returned], true)) {
+        if (! in_array($application->status, [ApplicationStatus::Draft, ApplicationStatus::PendingIntake, ApplicationStatus::Returned], true)) {
             throw ValidationException::withMessages([
-                'status' => 'Documents can only be removed while an application is Draft or Returned.',
+                'status' => 'Documents can only be removed while an application is Draft, Pending Intake, or Returned.',
             ]);
         }
 
@@ -198,13 +197,7 @@ class DocumentStorageService
                 ->where('is_current', true)
                 ->firstOrFail();
 
-            if ($document->upload_status === DocumentUploadStatus::Verified) {
-                throw ValidationException::withMessages([
-                    'document' => 'Verified documents cannot be removed.',
-                ]);
-            }
-
-            // Preserve previously rejected files as archived versions; clean up unreviewed draft files
+            // Preserve previously rejected files as archived versions; clean up unsubmitted draft files
             if ($document->upload_status === DocumentUploadStatus::Rejected && $document->storage_path) {
                 $nextVersion = ((int) $document->version) + 1;
                 $document->is_current = false;
@@ -242,6 +235,8 @@ class DocumentStorageService
                 'sha256_hash' => null,
             ]);
             $document->save();
+
+            $this->refreshApplicationVerificationStatus($application);
 
             return $document->fresh(['uploader', 'verifier']);
         });
@@ -320,9 +315,15 @@ class DocumentStorageService
         ?string $rejectionRemarks = null,
         ?string $reviewRemarks = null,
     ): ApplicationDocument {
-        if (! in_array($application->status, [ApplicationStatus::UnderReview, ApplicationStatus::PendingIntake], true)) {
+        if (! in_array($application->status, [
+            ApplicationStatus::Draft,
+            ApplicationStatus::PendingIntake,
+            ApplicationStatus::Returned,
+            ApplicationStatus::UnderReview,
+            ApplicationStatus::OnHold,
+        ], true)) {
             throw ValidationException::withMessages([
-                'status' => 'Documents can only be verified or flagged while the application is Under Review or Pending Clerk Intake.',
+                'status' => 'Documents can only be verified or flagged while the application is in intake, returned, or under review.',
             ]);
         }
 
@@ -361,16 +362,66 @@ class DocumentStorageService
         return $document->fresh(['uploader', 'verifier']);
     }
 
+    /**
+     * Batch-verify all currently uploaded (unverified) documents on an application during clerk intake.
+     *
+     * @return array<int, string> Types verified
+     */
+    public function verifyAllUploaded(Application $application, User $verifier, ?string $reviewRemarks = null): array
+    {
+        if (! in_array($application->status, [
+            ApplicationStatus::Draft,
+            ApplicationStatus::PendingIntake,
+            ApplicationStatus::Returned,
+        ], true)) {
+            throw ValidationException::withMessages([
+                'status' => 'Batch document verification is only available while the application is Draft, Pending Intake, or Returned.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($application, $verifier, $reviewRemarks) {
+            $docs = $application->currentDocuments()
+                ->where('upload_status', DocumentUploadStatus::Uploaded->value)
+                ->whereNotNull('file_name')
+                ->get();
+
+            $verifiedTypes = [];
+            $note = trim((string) $reviewRemarks) ?: 'Verified during clerk intake completeness check';
+
+            foreach ($docs as $doc) {
+                $doc->upload_status = DocumentUploadStatus::Verified;
+                $doc->verified_by = $verifier->id;
+                $doc->verified_at = now();
+                $doc->rejection_remarks = null;
+                $doc->review_remarks = $note;
+                $doc->save();
+                $verifiedTypes[] = $doc->type;
+            }
+
+            $this->refreshApplicationVerificationStatus($application);
+
+            return $verifiedTypes;
+        });
+    }
+
     public function ensureSlots(Application $application): void
     {
-        $application->loadMissing('propertyDetail');
+        $application->loadMissing(['propertyDetail', 'technicalData']);
+
+        $propertyKind = $application->propertyDetail?->property_kind ?? 'Land';
+        $buildingCount = $application->technicalData?->effectiveBuildingCount($propertyKind)
+            ?? (strcasecmp($propertyKind, 'Land with Improvements') === 0 ? 1 : 0);
+        $plantsCount = $application->technicalData?->effectivePlantsTreesCount() ?? 0;
 
         $slots = DocumentTypes::applicableFor(
             $application->propertyDetail?->title_type,
             (bool) $application->tax_exempt,
             (bool) ($application->is_owner_declarant ?? true),
             (int) ($application->checklist_version ?? 2),
-            $application->propertyDetail?->property_kind ?? 'Land',
+            $propertyKind,
+            $plantsCount > 0,
+            $buildingCount,
+            $plantsCount,
         );
 
         foreach ($slots as $type) {
@@ -394,27 +445,40 @@ class DocumentStorageService
 
     public function requiredTypesFor(Application $application): array
     {
-        $application->loadMissing('propertyDetail');
+        $application->loadMissing(['propertyDetail', 'technicalData']);
+
+        $propertyKind = $application->propertyDetail?->property_kind ?? 'Land';
+        $buildingCount = $application->technicalData?->effectiveBuildingCount($propertyKind)
+            ?? (strcasecmp($propertyKind, 'Land with Improvements') === 0 ? 1 : 0);
 
         return DocumentTypes::requiredFor(
             $application->propertyDetail?->title_type,
             (bool) $application->tax_exempt,
             (bool) ($application->is_owner_declarant ?? true),
             (int) ($application->checklist_version ?? 1),
-            $application->propertyDetail?->property_kind ?? 'Land',
+            $propertyKind,
+            $buildingCount,
         );
     }
 
     public function situationalTypesFor(Application $application): array
     {
-        $application->loadMissing('propertyDetail');
+        $application->loadMissing(['propertyDetail', 'technicalData']);
+
+        $propertyKind = $application->propertyDetail?->property_kind ?? 'Land';
+        $buildingCount = $application->technicalData?->effectiveBuildingCount($propertyKind)
+            ?? (strcasecmp($propertyKind, 'Land with Improvements') === 0 ? 1 : 0);
+        $plantsCount = $application->technicalData?->effectivePlantsTreesCount() ?? 0;
 
         return DocumentTypes::situationalFor(
             $application->propertyDetail?->title_type,
             (bool) $application->tax_exempt,
             (bool) ($application->is_owner_declarant ?? true),
             (int) ($application->checklist_version ?? 1),
-            $application->propertyDetail?->property_kind ?? 'Land',
+            $propertyKind,
+            $plantsCount > 0,
+            $buildingCount,
+            $plantsCount,
         );
     }
 

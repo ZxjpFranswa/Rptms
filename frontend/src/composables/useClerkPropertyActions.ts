@@ -80,7 +80,7 @@ export function useClerkPropertyActions() {
     try {
       if (app.status === 'Pending_Intake') {
         await propertyStore.fastTrackApplication(app.id)
-        toast.success(`${app.intakeRef} passed automated pre-intake screening and was fast-tracked to the Municipal Assessor.`)
+        toast.success(`${app.intakeRef} verified and forwarded to the Municipal Assessor.`)
       } else {
         await propertyStore.submitDraft(app.id)
         toast.success(`${app.intakeRef} submitted for Municipal Assessor review.`)
@@ -181,15 +181,26 @@ export function useClerkPropertyActions() {
   const clerkTableActions: Action[] = [
     { label: 'View', primary: true },
     { label: 'Review Intake', when: (row) => row.status === 'Pending_Intake' },
-    { label: 'Fast-Track to Assessor', when: (row) => row.status === 'Pending_Intake' },
+    {
+      label: 'Forward to Assessor',
+      when: (row) =>
+        row.status === 'Pending_Intake' &&
+        (row as unknown as PropertyApplication).assessmentSummary?.status === 'Draft',
+    },
     { label: 'Return to Taxpayer', color: 'warning', when: (row) => row.status === 'Pending_Intake' },
     { label: 'Continue Draft', when: (row) => row.status === 'Draft' },
-    { label: 'Submit', when: (row) => row.status === 'Draft' },
+    {
+      label: 'Submit',
+      when: (row) =>
+        row.status === 'Draft' &&
+        (row as unknown as PropertyApplication).assessmentSummary?.status === 'Draft',
+    },
     { label: 'Edit', when: (row) => row.status === 'Returned' },
     { label: 'Resubmit', color: 'warning', when: (row) => row.status === 'Returned' },
     {
       label: 'Upload Docs',
-      when: (row) => row.status === 'Returned' || row.status === 'Draft',
+      when: (row) =>
+        row.status === 'Returned' || row.status === 'Draft' || row.status === 'Pending_Intake',
     },
     {
       label: 'Discard Draft',

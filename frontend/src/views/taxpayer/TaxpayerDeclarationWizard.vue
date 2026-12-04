@@ -43,8 +43,8 @@
         <div class="max-w-lg mx-auto text-left p-4 rounded-xl bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 space-y-2 text-xs sm:text-sm text-gray-700 dark:text-gray-300">
           <p class="font-bold text-gray-900 dark:text-white">What happens next:</p>
           <ol class="list-decimal list-inside space-y-1.5">
-            <li>An <strong>Assessment Clerk</strong> will review your submitted information and uploaded supporting documents for completeness.</li>
-            <li>If any document is unclear or additional information is needed, you will be notified in your portal and can upload replacements online.</li>
+            <li>An <strong>Assessment Clerk</strong> will review your uploaded supporting documents and encode your property details (title, area, location, boundaries, buildings, and plants/trees).</li>
+            <li>If any document is unclear or missing, you will be notified in your portal and can upload replacements online.</li>
             <li>Once intake checks pass, your declaration will be forwarded to the <strong>Municipal Assessor</strong> for final verification and official PIN assignment.</li>
           </ol>
         </div>
@@ -125,7 +125,7 @@
               {{ editingStatus === 'Returned' ? 'Update &amp; Resubmit Property Declaration' : 'Online Property Declaration' }}
             </h1>
             <p class="text-xs sm:text-sm text-gray-600 dark:text-gray-400">
-              Complete each step and upload your required supporting documents. You can save your progress anytime.
+              Select your declaration type and upload your required supporting documents. The Assessment Clerk will encode your property details from your uploaded documents.
             </p>
           </div>
         </header>
@@ -156,7 +156,7 @@
           </button>
         </div>
 
-        <!-- 5-Step Progress Stepper -->
+        <!-- 4-Step Progress Stepper -->
         <nav
           aria-label="Declaration steps"
           class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm px-4 py-3.5 sm:px-5"
@@ -174,7 +174,7 @@
             </div>
           </div>
 
-          <ol class="hidden md:grid grid-cols-5 gap-2">
+          <ol class="hidden md:grid grid-cols-4 gap-2">
             <li v-for="(step, idx) in steps" :key="step.key">
               <button
                 type="button"
@@ -235,7 +235,7 @@
                 1. Select Declaration Type
               </h2>
               <p class="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-                Choose whether your land has a registered title and whether you are also declaring a building or structure.
+                Choose your land ownership status and whether your parcel includes buildings, improvements, or plants/trees. This determines the documents you will upload on Step 3.
               </p>
             </div>
 
@@ -282,7 +282,7 @@
                   Building / Improvement (Optional)
                 </h3>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  Does this land parcel have an existing house, commercial building, or permanent improvement to declare?
+                  Does this land parcel have one or more existing houses, commercial buildings, or permanent improvements?
                 </p>
               </div>
 
@@ -305,7 +305,7 @@
                   <div>
                     <span class="block text-sm font-bold text-gray-900 dark:text-white">No — Land Only (Vacant Parcel)</span>
                     <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                      No building fields or building documents will be required.
+                      No building or improvement documents will be required.
                     </span>
                   </div>
                 </label>
@@ -326,12 +326,173 @@
                     class="mt-0.5 text-primary-700 focus:ring-primary-500"
                   />
                   <div>
-                    <span class="block text-sm font-bold text-gray-900 dark:text-white">Yes — Include Building / Improvement</span>
+                    <span class="block text-sm font-bold text-gray-900 dark:text-white">Yes — Include Building(s) / Improvement(s)</span>
                     <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                      Adds building fields on Step 3 and building/improvement documents on Step 4.
+                      Adds building/improvement supporting documents on Step 3.
                     </span>
                   </div>
                 </label>
+              </div>
+
+              <div
+                v-if="formData.propertyKind === 'Land with Improvements'"
+                class="p-4 rounded-xl bg-primary-50/60 dark:bg-primary-950/30 border border-primary-200 dark:border-primary-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div class="space-y-0.5">
+                  <label
+                    for="taxpayer-building-count"
+                    class="block text-xs font-bold text-primary-900 dark:text-primary-200"
+                  >
+                    How many buildings / improvements are you declaring? <span class="text-red-600">*</span>
+                  </label>
+                  <p class="text-[11px] text-primary-800/80 dark:text-primary-300/80">
+                    {{
+                      resolvedBuildingCount > 1
+                        ? `Separate building document slots will be generated on Step 3 for Building #1 to Building #${resolvedBuildingCount}.`
+                        : 'Increase this number if there are 2 or more separate buildings or structures on this parcel.'
+                    }}
+                  </p>
+                </div>
+                <div class="flex items-center gap-1.5 self-start sm:self-center">
+                  <button
+                    type="button"
+                    aria-label="Decrease building count"
+                    :disabled="Number(formData.declaredBuildingCount) <= 1"
+                    class="w-9 h-9 rounded-lg border border-primary-300 dark:border-primary-700 bg-white dark:bg-gray-900 text-primary-900 dark:text-white font-bold hover:bg-primary-50 disabled:opacity-40 transition"
+                    @click="adjustBuildingCount(-1)"
+                  >
+                    −
+                  </button>
+                  <input
+                    id="taxpayer-building-count"
+                    v-model.number="formData.declaredBuildingCount"
+                    type="number"
+                    min="1"
+                    max="50"
+                    step="1"
+                    required
+                    class="w-20 h-9 px-2.5 text-center text-sm font-bold border border-primary-300 dark:border-primary-700 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary-500"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase building count"
+                    :disabled="Number(formData.declaredBuildingCount) >= 50"
+                    class="w-9 h-9 rounded-lg border border-primary-300 dark:border-primary-700 bg-white dark:bg-gray-900 text-primary-900 dark:text-white font-bold hover:bg-primary-50 disabled:opacity-40 transition"
+                    @click="adjustBuildingCount(1)"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section class="p-5 sm:px-7 space-y-4">
+              <div>
+                <h3 class="text-xs font-bold uppercase tracking-wider text-primary-800 dark:text-primary-400">
+                  Plants / Trees (Optional)
+                </h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Does this land parcel have fruit-bearing or timber trees/crops?
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label
+                  class="p-4 rounded-xl border cursor-pointer transition flex items-start gap-3"
+                  :class="
+                    !formData.includePlantsTrees
+                      ? 'bg-primary-50/70 dark:bg-primary-950/30 border-primary-600 ring-1 ring-primary-600'
+                      : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300'
+                  "
+                >
+                  <input
+                    type="radio"
+                    name="taxpayerHasPlantsTrees"
+                    :checked="!formData.includePlantsTrees"
+                    class="mt-0.5 text-primary-700 focus:ring-primary-500"
+                    @change="setIncludePlantsTrees(false)"
+                  />
+                  <div>
+                    <span class="block text-sm font-bold text-gray-900 dark:text-white">No — No Plants / Trees</span>
+                    <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      No agricultural or crop certification document slot needed.
+                    </span>
+                  </div>
+                </label>
+
+                <label
+                  class="p-4 rounded-xl border cursor-pointer transition flex items-start gap-3"
+                  :class="
+                    formData.includePlantsTrees
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-600 ring-1 ring-emerald-600'
+                      : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-gray-300'
+                  "
+                >
+                  <input
+                    type="radio"
+                    name="taxpayerHasPlantsTrees"
+                    :checked="formData.includePlantsTrees"
+                    class="mt-0.5 text-emerald-700 focus:ring-emerald-500"
+                    @change="setIncludePlantsTrees(true)"
+                  />
+                  <div>
+                    <span class="block text-sm font-bold text-gray-900 dark:text-white">Yes — Include Plants / Trees</span>
+                    <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      Enables the optional Agricultural / Crop Certification upload slot(s) on Step 3.
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              <div
+                v-if="formData.includePlantsTrees"
+                class="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div class="space-y-0.5">
+                  <label
+                    for="taxpayer-plants-count"
+                    class="block text-xs font-bold text-emerald-900 dark:text-emerald-200"
+                  >
+                    How many plant / tree species or groups are you declaring? <span class="text-red-600">*</span>
+                  </label>
+                  <p class="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                    {{
+                      resolvedPlantsTreesCount > 1
+                        ? `Optional crop certification slots will be enabled for Plants/Trees #1 to #${resolvedPlantsTreesCount}, and the Assessment Clerk will prepare ${resolvedPlantsTreesCount} plant/tree rows.`
+                        : 'e.g. Enter 2 if you are declaring two different species such as Coconut and Mango.'
+                    }}
+                  </p>
+                </div>
+                <div class="flex items-center gap-1.5 self-start sm:self-center">
+                  <button
+                    type="button"
+                    aria-label="Decrease plant/tree count"
+                    :disabled="Number(formData.declaredPlantsTreesCount) <= 1"
+                    class="w-9 h-9 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-gray-900 text-emerald-900 dark:text-white font-bold hover:bg-emerald-50 disabled:opacity-40 transition"
+                    @click="adjustPlantsTreesCount(-1)"
+                  >
+                    −
+                  </button>
+                  <input
+                    id="taxpayer-plants-count"
+                    v-model.number="formData.declaredPlantsTreesCount"
+                    type="number"
+                    min="1"
+                    max="50"
+                    step="1"
+                    required
+                    class="w-20 h-9 px-2.5 text-center text-sm font-bold border border-emerald-300 dark:border-emerald-700 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase plant/tree count"
+                    :disabled="Number(formData.declaredPlantsTreesCount) >= 50"
+                    class="w-9 h-9 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-gray-900 text-emerald-900 dark:text-white font-bold hover:bg-emerald-50 disabled:opacity-40 transition"
+                    @click="adjustPlantsTreesCount(1)"
+                  >
+                    +
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -363,7 +524,7 @@
                     Claim Statutory Tax Exemption (RA 7160 Sec. 234)
                   </span>
                   <span class="block text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    Adds the conditional <strong>Tax Exemption Supporting Document</strong> requirement on Step 4.
+                    Adds the conditional <strong>Tax Exemption Supporting Document</strong> requirement on Step 3.
                   </span>
                 </div>
               </label>
@@ -533,332 +694,15 @@
             </section>
           </div>
 
-          <!-- STEP 3: Property, Location & Boundaries -->
+          <!-- STEP 3: Supporting Documents -->
           <div
             v-if="currentStep === 2"
-            class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm divide-y divide-gray-200 dark:divide-gray-700"
-          >
-            <div class="px-5 sm:px-7 py-4">
-              <h2 class="text-base sm:text-lg font-bold text-primary-900 dark:text-white">
-                3. Property, Location &amp; Boundaries
-              </h2>
-              <p class="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-                Provide accurate details from your title, survey plan, or prior tax declaration. Official PIN and ARP are assigned by the Assessor's Office.
-              </p>
-            </div>
-
-            <!-- Title & Parcel Identification -->
-            <section class="p-5 sm:px-7 space-y-4">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-primary-800 dark:text-primary-400">
-                {{ formData.titleType === 'Untitled' ? 'Untitled Parcel Details' : `Title Details (${formData.titleType})` }}
-              </h3>
-
-              <div v-if="formData.titleType !== 'Untitled'" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormInput
-                  v-model="formData.titleNumber"
-                  :label="`${formData.titleType} Number`"
-                  :placeholder="formData.titleType === 'OCT' ? 'e.g. OCT-080-2023001234' : 'e.g. TCT-080-2023001234'"
-                  hint="Found at the top right of your Certificate of Title."
-                  required
-                />
-                <FormInput
-                  v-model="formData.titleDate"
-                  label="Date of Title Issuance (Optional)"
-                  type="date"
-                  :max="todayIso"
-                  :error="formData.titleDate && formData.titleDate > todayIso ? 'Date cannot be in the future.' : undefined"
-                />
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <FormInput
-                  v-model="formData.surveyNumber"
-                  label="Survey / Plan Number"
-                  placeholder="e.g. Psd-05-012345 (if available)"
-                />
-                <FormInput
-                  v-model="formData.cadastralLotNo"
-                  label="Lot Number"
-                  placeholder="e.g. Lot 12-A"
-                  hint="Parcel lot number from your survey or title."
-                />
-                <FormInput
-                  v-model="formData.blockNo"
-                  label="Block Number"
-                  placeholder="Optional"
-                />
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormSelect
-                  v-model="formData.landClassification"
-                  label="Property Classification"
-                  :options="landClassifications"
-                  required
-                />
-                <FormSelect
-                  v-model="formData.actualUse"
-                  label="Actual Property Use (Optional)"
-                  :options="actualUseOptions"
-                  hint="How the land is currently used."
-                />
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <FormInput
-                  v-model="formData.totalArea"
-                  label="Land Area"
-                  type="number"
-                  :step="formData.areaUnit === 'hectares' ? '0.0001' : '0.01'"
-                  :min="formData.areaUnit === 'hectares' ? '0.0001' : '0.01'"
-                  :placeholder="formData.areaUnit === 'hectares' ? 'e.g. 1.5000' : 'e.g. 250.00'"
-                  :hint="areaSqmHint"
-                  :error="formData.totalArea !== '' && Number(formData.totalArea) <= 0 ? 'Land Area must be greater than zero.' : undefined"
-                  required
-                />
-                <FormSelect
-                  v-model="formData.areaUnit"
-                  label="Area Unit"
-                  :options="['sq.m', 'hectares']"
-                  required
-                />
-              </div>
-            </section>
-
-            <!-- Conditional Building / Improvement Section -->
-            <section v-if="formData.propertyKind === 'Land with Improvements'" class="p-5 sm:px-7 space-y-4">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-primary-800 dark:text-primary-400">
-                Building / Improvement Details
-              </h3>
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-                <FormSelect
-                  v-model="formData.buildingClassification"
-                  label="Classification"
-                  :options="buildingClassificationOptions"
-                  placeholder="Select classification"
-                />
-                <FormSelect
-                  v-model="formData.buildingActualUse"
-                  label="Actual Use"
-                  :options="buildingActualUseOptions"
-                  placeholder="Select actual use"
-                />
-                <FormSelect
-                  v-model="formData.buildingType"
-                  label="Structural Type"
-                  :options="buildingStructuralTypeOptions"
-                  placeholder="Select structural type"
-                />
-                <FormInput
-                  v-model="formData.buildingArea"
-                  label="Total Floor Area (all storeys) (sq.m)"
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  placeholder="e.g. 200"
-                  hint="Enter the combined floor area, not only the ground-floor footprint."
-                  :error="formData.buildingArea !== '' && Number(formData.buildingArea) <= 0 ? 'Floor area must be greater than zero.' : undefined"
-                />
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-                <FormInput
-                  v-model="formData.floors"
-                  label="Number of Storeys"
-                  type="number"
-                  min="1"
-                  step="1"
-                  placeholder="e.g. 2"
-                  :error="formData.floors !== '' && (Number(formData.floors) < 1 || !Number.isInteger(Number(formData.floors))) ? 'Must be a whole number of at least 1.' : undefined"
-                />
-                <FormInput
-                  v-model="formData.yearBuilt"
-                  label="Year Built"
-                  type="number"
-                  min="1800"
-                  :max="currentYear"
-                  step="1"
-                  :placeholder="`e.g. ${currentYear - 5}`"
-                  :hint="buildingAgeHint"
-                  :error="yearBuiltError"
-                />
-              </div>
-            </section>
-
-            <!-- Optional Plants / Trees Section -->
-            <section class="p-5 sm:px-7 space-y-4">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <div class="flex items-center gap-2">
-                  <h3 class="text-xs font-bold uppercase tracking-wider text-primary-800 dark:text-primary-400">
-                    Plants / Trees
-                  </h3>
-                  <span
-                    class="text-[11px] font-medium px-2 py-0.5 rounded"
-                    :class="
-                      formData.plantsTrees.length > 0
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
-                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
-                    "
-                  >
-                    {{ formData.plantsTrees.length > 0 ? `${formData.plantsTrees.length} item${formData.plantsTrees.length === 1 ? '' : 's'}` : 'Optional' }}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  class="px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 whitespace-nowrap transition"
-                  @click="addPlantTreeItem"
-                >
-                  + Add Plant / Tree
-                </button>
-              </div>
-
-              <div
-                v-if="formData.plantsTrees.length === 0"
-                class="p-3.5 rounded-xl bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300"
-              >
-                No plants or trees declared. Optional — add fruit-bearing or timber trees/crops on your land if applicable.
-              </div>
-
-              <div v-else class="space-y-3">
-                <div
-                  v-for="(plant, pIdx) in formData.plantsTrees"
-                  :key="pIdx"
-                  class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/40 p-4 space-y-4"
-                >
-                  <div class="flex items-center justify-between gap-2 flex-wrap">
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <span class="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
-                        PLANTS/TREES #{{ pIdx + 1 }}
-                      </span>
-                      <span class="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                        {{ plantTreeDisplayName(plant) }} · {{ plant.ageBracket }}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      class="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline"
-                      @click="removePlantTreeItem(pIdx)"
-                    >
-                      Remove Item
-                    </button>
-                  </div>
-
-                  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-                    <div class="grid grid-cols-1 gap-3" :class="plant.plantKind === 'Other' ? 'sm:grid-cols-2 lg:col-span-2' : 'lg:col-span-2'">
-                      <FormSelect
-                        :model-value="plant.plantKind"
-                        label="Plant / Tree Species"
-                        :options="plantSpeciesSelectOptions"
-                        placeholder="Select species"
-                        @update:model-value="onPlantKindSelected(plant, $event)"
-                      />
-                      <FormInput
-                        v-if="plant.plantKind === 'Other'"
-                        v-model="plant.customPlantKind"
-                        label="Custom Plant / Tree Name"
-                        placeholder="Enter plant/tree name"
-                        :error="plant.plantKind === 'Other' && !String(plant.customPlantKind || '').trim() ? 'Enter the plant or tree name.' : undefined"
-                      />
-                    </div>
-
-                    <div class="w-full">
-                      <label class="block text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1.5">
-                        Age of Plant (Years)
-                      </label>
-                      <select
-                        v-model="plant.ageBracket"
-                        class="w-full px-3.5 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm font-bold text-emerald-700 dark:text-emerald-400 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                      >
-                        <option v-for="bracket in plantAgeBracketLabels" :key="bracket" :value="bracket">
-                          {{ bracket }}
-                        </option>
-                      </select>
-                    </div>
-
-                    <FormSelect
-                      :model-value="plant.bearingStatus"
-                      label="Bearing Status"
-                      :options="plantBearingStatuses"
-                      placeholder="Select status"
-                      @update:model-value="plant.bearingStatus = ($event as 'Bearing' | 'Non-bearing' | 'N/A') || 'Bearing'"
-                    />
-                  </div>
-
-                  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-                    <FormInput
-                      v-model="plant.quantity"
-                      label="Quantity"
-                      type="number"
-                      min="1"
-                      step="1"
-                      placeholder="e.g. 50"
-                      :error="plant.quantity !== '' && (Number(plant.quantity) < 1 || !Number.isInteger(Number(plant.quantity))) ? 'Quantity must be a whole number of at least 1.' : undefined"
-                    />
-                  </div>
-                </div>
-
-                <div class="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    <strong>Optional Supporting Document:</strong> If you have an <em>Agricultural / Crop Certification (MAO / PCA / DENR)</em>, an optional upload slot has been enabled on Step 4.
-                  </span>
-                  <button
-                    type="button"
-                    class="font-semibold underline whitespace-nowrap"
-                    @click="openDocumentDrawer('Agricultural / Crop Certification')"
-                  >
-                    Upload Crop Certification →
-                  </button>
-                </div>
-              </div>
-            </section>
-
-            <!-- Location & Boundaries -->
-            <section class="p-5 sm:px-7 space-y-4">
-              <h3 class="text-xs font-bold uppercase tracking-wider text-primary-800 dark:text-primary-400">
-                Property Location (Magarao, Camarines Sur)
-              </h3>
-              <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <FormSelect
-                  v-model="formData.barangay"
-                  label="Barangay"
-                  :options="magaraoBarangays"
-                  required
-                />
-                <FormInput
-                  v-model="formData.street"
-                  label="Street Address"
-                  placeholder="e.g. Rizal Street"
-                  hint="Provide Street or Sitio/Purok."
-                />
-                <FormInput
-                  v-model="formData.sitioPurok"
-                  label="Sitio / Purok / Zone"
-                  placeholder="e.g. Zone 3 / Sitio Riverside"
-                />
-              </div>
-
-              <div class="pt-3 border-t border-gray-100 dark:border-gray-700 space-y-3">
-                <p class="text-xs font-bold uppercase tracking-wider text-primary-800 dark:text-primary-400">
-                  Adjoining Boundaries (North, South, East, West) <span class="text-red-600">*</span>
-                </p>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <FormInput v-model="formData.northBoundary" label="North Boundary" placeholder="e.g. Municipal Road / Lot 10" required />
-                  <FormInput v-model="formData.southBoundary" label="South Boundary" placeholder="e.g. Creek / Lot 14" required />
-                  <FormInput v-model="formData.eastBoundary" label="East Boundary" placeholder="e.g. Provincial Highway" required />
-                  <FormInput v-model="formData.westBoundary" label="West Boundary" placeholder="e.g. Lot 11 (Neighbor Name)" required />
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <!-- STEP 4: Supporting Documents -->
-          <div
-            v-if="currentStep === 3"
             class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm divide-y divide-gray-200 dark:divide-gray-700"
           >
             <div class="px-5 sm:px-7 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 class="text-base sm:text-lg font-bold text-primary-900 dark:text-white">
-                  4. Upload Supporting Documents
+                  3. Upload Supporting Documents
                 </h2>
                 <p class="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
                   Upload clear photos or PDF scans (max 10 MB each). Only documents matching your selected declaration type are shown.
@@ -877,77 +721,115 @@
             <section class="p-5 sm:px-7 space-y-4">
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div
-                  v-for="doc in docSummary.visibleDocs"
-                  :key="doc.type"
+                  v-for="group in groupedVisibleDocs"
+                  :key="group.baseType"
                   class="p-3.5 rounded-xl border flex flex-col justify-between gap-2.5"
                   :class="
-                    doc.uploadStatus === 'Rejected'
+                    group.overallStatus === 'Rejected'
                       ? 'border-red-300 dark:border-red-800 bg-red-50/40 dark:bg-red-950/20'
-                      : doc.uploadStatus === 'Uploaded' || doc.uploadStatus === 'Verified'
+                      : group.uploadedCount > 0
                         ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/20 dark:bg-emerald-950/10'
                         : 'border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/40'
                   "
                 >
                   <div class="flex items-start justify-between gap-2">
-                    <div class="min-w-0">
+                    <div class="min-w-0 space-y-1">
                       <div class="flex items-center gap-1.5 flex-wrap">
                         <p class="text-sm font-semibold text-gray-900 dark:text-white">
-                          {{ getDocumentDisplayMeta(doc.type, formData.titleType).displayName }}
+                          {{ baseDisplayMetaFor(group.baseType).displayName }}
                         </p>
                         <span
                           class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
                           :class="
-                            requiredDocsForCurrent.includes(doc.type)
+                            group.requiredCount > 0
                               ? 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200'
                               : 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200'
                           "
                         >
-                          {{ requiredDocsForCurrent.includes(doc.type) ? 'Required' : 'Conditional' }}
+                          {{ group.requiredCount > 0 ? 'Required' : 'Conditional' }}
+                        </span>
+                        <span
+                          v-if="group.supportsMultipleFiles && group.itemLabelPrefix !== 'File' && group.docs.length > 1"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-bold"
+                          :class="
+                            group.itemLabelPrefix === 'Plants/Trees'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
+                              : 'bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200'
+                          "
+                        >
+                          {{ group.uploadedCount }}/{{ group.docs.length }} {{ group.itemLabelPrefix === 'Plants/Trees' ? 'plants/trees' : `${group.itemLabelPrefix.toLowerCase()}s` }}
+                        </span>
+                        <span
+                          v-else-if="group.supportsMultipleFiles && group.uploadedCount > 0"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200"
+                        >
+                          {{ group.uploadedCount }} file{{ group.uploadedCount === 1 ? '' : 's' }}
                         </span>
                       </div>
-                      <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-                        {{ getDocumentDisplayMeta(doc.type, formData.titleType).shortDescription }}
+                      <p class="text-[11px] text-gray-500 dark:text-gray-400">
+                        {{ baseDisplayMetaFor(group.baseType).shortDescription }}
                       </p>
-                      <p v-if="doc.fileName" class="text-xs font-medium text-gray-800 dark:text-gray-200 truncate mt-1">
-                        {{ doc.fileName }} ({{ formatFileSize(doc.fileSize) }})
-                      </p>
+                      <div v-if="group.docs.some((d) => d.fileName)" class="space-y-1 pt-1">
+                        <div
+                          v-for="fileDoc in group.docs.filter((d) => d.fileName)"
+                          :key="fileDoc.type"
+                          class="flex items-center justify-between gap-2 text-xs text-gray-800 dark:text-gray-200 bg-white/80 dark:bg-gray-800/80 border border-gray-200/70 dark:border-gray-700 rounded-lg px-2 py-1"
+                        >
+                          <span class="truncate">
+                            <strong v-if="group.supportsMultipleFiles && (group.requiredCount > 1 || group.uploadedCount > 1)" class="text-[11px] text-primary-700 dark:text-primary-400 mr-1">
+                              #{{ documentSlotIndex(fileDoc.type) ?? 1 }}
+                            </strong>
+                            {{ fileDoc.fileName }}
+                            <span class="text-gray-500">({{ formatFileSize(fileDoc.fileSize) }})</span>
+                          </span>
+                          <button
+                            v-if="isDocumentViewable(fileDoc)"
+                            type="button"
+                            class="inline-flex items-center gap-0.5 text-[11px] font-semibold text-primary-800 dark:text-primary-300 hover:underline flex-shrink-0"
+                            @click="quickPreviewDoc = { ...fileDoc, previewUrl: undefined }"
+                          >
+                            <EyeIcon class="w-3.5 h-3.5" />
+                            <span>Preview</span>
+                          </button>
+                        </div>
+                      </div>
                     </div>
                     <StatusBadge
-                      :status="doc.uploadStatus"
-                      :label="formatDocumentStatusLabel(doc.uploadStatus, { applicationStatus: editingStatus })"
+                      :status="group.overallStatus"
+                      :label="groupStatusLabel(group)"
                     />
                   </div>
 
                   <p
-                    v-if="doc.uploadStatus === 'Rejected' && doc.rejectionRemarks"
+                    v-if="group.docs.some((d) => d.uploadStatus === 'Rejected' && d.rejectionRemarks)"
                     class="text-xs text-red-800 dark:text-red-200 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg px-2.5 py-1.5"
                   >
-                    <strong>Correction needed:</strong> {{ doc.rejectionRemarks }}
+                    <strong>Correction needed:</strong>
+                    {{ group.docs.find((d) => d.uploadStatus === 'Rejected' && d.rejectionRemarks)?.rejectionRemarks }}
                   </p>
 
                   <div class="flex items-center justify-end gap-2">
                     <button
-                      v-if="isDocumentViewable(doc)"
-                      type="button"
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary-800 dark:text-primary-300 hover:bg-primary-50"
-                      @click="quickPreviewDoc = { ...doc, previewUrl: undefined }"
-                    >
-                      <EyeIcon class="w-3.5 h-3.5" />
-                      <span>Preview</span>
-                    </button>
-                    <button
                       type="button"
                       class="px-3 py-1 rounded-lg text-xs font-semibold transition"
                       :class="
-                        doc.uploadStatus === 'Rejected'
+                        group.overallStatus === 'Rejected'
                           ? 'bg-red-600 hover:bg-red-700 text-white'
-                          : doc.fileName
+                          : group.uploadedCount > 0
                             ? 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100 hover:bg-gray-200'
                             : 'bg-primary-800 hover:bg-primary-900 text-white'
                       "
-                      @click="openDocumentDrawer(doc.type)"
+                      @click="openDocumentDrawer(group.baseType)"
                     >
-                      {{ doc.uploadStatus === 'Rejected' ? 'Replace Flagged File' : doc.fileName ? 'Replace / Manage' : 'Upload File' }}
+                      {{
+                        group.overallStatus === 'Rejected'
+                          ? 'Replace Flagged File'
+                          : group.supportsMultipleFiles && group.uploadedCount > 0
+                            ? 'Add / Manage Files'
+                            : group.uploadedCount > 0
+                              ? 'Replace / Manage'
+                              : 'Upload File'
+                      }}
                     </button>
                   </div>
                 </div>
@@ -955,17 +837,17 @@
             </section>
           </div>
 
-          <!-- STEP 5: Review, Attestation & Submit -->
+          <!-- STEP 4: Review, Attestation & Submit -->
           <div
-            v-if="currentStep === 4"
+            v-if="currentStep === 3"
             class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm divide-y divide-gray-200 dark:divide-gray-700"
           >
             <div class="px-5 sm:px-7 py-4">
               <h2 class="text-base sm:text-lg font-bold text-primary-900 dark:text-white">
-                5. Review &amp; Submit Declaration
+                4. Review &amp; Submit Declaration
               </h2>
               <p class="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-                Double-check all information and uploaded documents before submitting to the Municipal Assessor's Office.
+                Double-check your declaration type, applicant details, and uploaded documents before submitting to the Municipal Assessor's Office.
               </p>
             </div>
 
@@ -993,41 +875,43 @@
                 </ul>
               </div>
 
-              <!-- Summary Grid -->
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <div class="p-4 rounded-xl border border-gray-200 dark:border-gray-700 space-y-1.5">
-                  <div class="flex items-center justify-between pb-1.5 border-b border-gray-100 dark:border-gray-700">
-                    <span class="font-bold text-sm text-primary-900 dark:text-white">Declaration &amp; Owner</span>
-                    <button type="button" class="font-semibold text-primary-800 dark:text-primary-400 hover:underline" @click="currentStep = 0">Edit</button>
+              <!-- Declaration & Applicant Summary -->
+              <div class="p-4 rounded-xl border border-gray-200 dark:border-gray-700 space-y-2 text-xs">
+                <div class="flex items-center justify-between pb-1.5 border-b border-gray-100 dark:border-gray-700">
+                  <span class="font-bold text-sm text-primary-900 dark:text-white">Declaration &amp; Applicant Summary</span>
+                  <div class="flex items-center gap-3">
+                    <button type="button" class="font-semibold text-primary-800 dark:text-primary-400 hover:underline" @click="currentStep = 0">Edit Type</button>
+                    <button type="button" class="font-semibold text-primary-800 dark:text-primary-400 hover:underline" @click="currentStep = 1">Edit Applicant</button>
                   </div>
-                  <p><span class="text-gray-500">Type:</span> <strong>{{ formData.titleType }}</strong> · {{ formData.propertyKind }}</p>
-                  <p><span class="text-gray-500">Owner:</span> {{ ownerDisplayName }}</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <p><span class="text-gray-500">Ownership Status:</span> <strong>{{ formData.titleType }}</strong></p>
+                  <p>
+                    <span class="text-gray-500">Property Kind:</span>
+                    <strong>
+                      {{ formData.propertyKind }}
+                      <template v-if="formData.propertyKind === 'Land with Improvements'">
+                        ({{ resolvedBuildingCount }} building{{ resolvedBuildingCount === 1 ? '' : 's' }})
+                      </template>
+                    </strong>
+                  </p>
+                  <p>
+                    <span class="text-gray-500">Plants / Trees:</span>
+                    <strong>
+                      {{
+                        formData.includePlantsTrees
+                          ? `${resolvedPlantsTreesCount} species / group${resolvedPlantsTreesCount === 1 ? '' : 's'}`
+                          : 'None'
+                      }}
+                    </strong>
+                  </p>
+                  <p><span class="text-gray-500">Tax Exemption Claim:</span> <strong>{{ formData.taxExempt ? 'Claimed (Pending Assessor Verification)' : 'None' }}</strong></p>
+                  <p><span class="text-gray-500">Registered Owner:</span> {{ ownerDisplayName }}</p>
                   <p><span class="text-gray-500">Filing Mode:</span> {{ formData.isOwnerDeclarant ? 'Owner Filing Personally' : `${formData.declarantCapacity}: ${formData.declarantName}` }}</p>
                 </div>
-
-                <div class="p-4 rounded-xl border border-gray-200 dark:border-gray-700 space-y-1.5">
-                  <div class="flex items-center justify-between pb-1.5 border-b border-gray-100 dark:border-gray-700">
-                    <span class="font-bold text-sm text-primary-900 dark:text-white">Property &amp; Location</span>
-                    <button type="button" class="font-semibold text-primary-800 dark:text-primary-400 hover:underline" @click="currentStep = 2">Edit</button>
-                  </div>
-                  <p v-if="formData.titleType !== 'Untitled'"><span class="text-gray-500">Title No.:</span> {{ formData.titleNumber || '—' }}</p>
-                  <p><span class="text-gray-500">Classification &amp; Area:</span> {{ formData.landClassification || '—' }} · {{ formatAreaDisplay(formData.totalArea, formData.areaUnit) || '—' }}</p>
-                  <p><span class="text-gray-500">Location:</span> {{ [formData.street, formData.sitioPurok, formData.barangay ? `Brgy. ${formData.barangay}` : '', 'Magarao'].filter(Boolean).join(', ') }}</p>
-                  <p><span class="text-gray-500">Boundaries:</span> N: {{ formData.northBoundary || '—' }} · S: {{ formData.southBoundary || '—' }} · E: {{ formData.eastBoundary || '—' }} · W: {{ formData.westBoundary || '—' }}</p>
-                  <p v-if="formData.propertyKind === 'Land with Improvements'" class="pt-1 border-t border-gray-100 dark:border-gray-700 text-primary-800 dark:text-primary-300">
-                    <strong>Building:</strong>
-                    {{ formData.buildingType || 'Unspecified structural type' }}
-                    <template v-if="formData.buildingClassification"> · {{ formData.buildingClassification }}</template>
-                    <template v-if="formData.buildingActualUse"> ({{ formData.buildingActualUse }})</template>
-                    <template v-if="formData.buildingArea"> · {{ formData.buildingArea }} sq.m</template>
-                    <template v-if="formData.floors"> · {{ formData.floors }} storey{{ Number(formData.floors) === 1 ? '' : 's' }}</template>
-                    <template v-if="formData.yearBuilt"> · Built {{ formData.yearBuilt }} ({{ buildingAgeHint }})</template>
-                  </p>
-                  <p v-if="formData.plantsTrees.length > 0" class="pt-1 border-t border-gray-100 dark:border-gray-700 text-emerald-800 dark:text-emerald-300">
-                    <strong>Plants / Trees:</strong>
-                    {{ formData.plantsTrees.map((p) => `${plantTreeDisplayName(p)} (${p.ageBracket}, ${p.bearingStatus}) × ${p.quantity}`).join('; ') }}
-                  </p>
-                </div>
+                <p class="pt-2 border-t border-gray-100 dark:border-gray-700 text-gray-500 dark:text-gray-400">
+                  Detailed parcel information (title number, area, barangay, boundaries, buildings, and plants/trees) will be encoded by the Assessment Clerk from your uploaded supporting documents.
+                </p>
               </div>
 
               <!-- Documents Review List -->
@@ -1042,19 +926,28 @@
                 </div>
                 <div class="divide-y divide-gray-100 dark:divide-gray-700/70">
                   <div
-                    v-for="doc in docSummary.visibleDocs"
-                    :key="doc.type"
+                    v-for="group in groupedVisibleDocs"
+                    :key="group.baseType"
                     class="py-2 flex items-center justify-between gap-2 text-xs"
                   >
                     <div class="min-w-0">
                       <span class="font-semibold text-gray-900 dark:text-white">
-                        {{ getDocumentDisplayMeta(doc.type, formData.titleType).displayName }}
+                        {{ baseDisplayMetaFor(group.baseType).displayName }}
                       </span>
-                      <span v-if="doc.fileName" class="block text-gray-500 dark:text-gray-400 truncate">{{ doc.fileName }}</span>
+                      <span
+                        v-for="fileDoc in group.docs.filter((d) => d.fileName)"
+                        :key="fileDoc.type"
+                        class="block text-gray-500 dark:text-gray-400 truncate"
+                      >
+                        <template v-if="group.supportsMultipleFiles && (group.requiredCount > 1 || group.uploadedCount > 1)">
+                          {{ group.itemLabelPrefix }} #{{ documentSlotIndex(fileDoc.type) ?? 1 }}:
+                        </template>
+                        {{ fileDoc.fileName }}
+                      </span>
                     </div>
                     <StatusBadge
-                      :status="doc.uploadStatus"
-                      :label="formatDocumentStatusLabel(doc.uploadStatus, { applicationStatus: editingStatus })"
+                      :status="group.overallStatus"
+                      :label="groupStatusLabel(group)"
                     />
                   </div>
                 </div>
@@ -1089,7 +982,7 @@
                   class="mt-1 w-4 h-4 rounded border-gray-400 text-primary-700 focus:ring-primary-500"
                 />
                 <span>
-                  I hereby certify that all property details and uploaded supporting documents in this declaration are true, complete, and accurate to the best of my knowledge, and understand that all records are subject to verification by the Municipal Assessor's Office of Magarao.
+                  I hereby certify that all uploaded supporting documents and applicant details in this declaration are true, complete, and authentic to the best of my knowledge, and understand that all records are subject to verification by the Municipal Assessor's Office of Magarao.
                   <span class="text-red-600 font-bold">*</span>
                 </span>
               </label>
@@ -1158,7 +1051,9 @@
         :application-status="editingStatus || 'Draft'"
         :title-type="formData.titleType"
         :property-kind="formData.propertyKind"
-        :has-plants-trees="formData.plantsTrees.length > 0"
+        :has-plants-trees="formData.includePlantsTrees"
+        :building-count="resolvedBuildingCount"
+        :plants-trees-count="resolvedPlantsTreesCount"
         :tax-exempt="formData.taxExempt"
         :is-owner-declarant="formData.isOwnerDeclarant"
         :checklist-version="2"
@@ -1167,6 +1062,7 @@
         :upload-handler="uploadMyDeclarationDocumentApi"
         :meta-handler="updateMyDeclarationDocumentMetaApi"
         :remove-handler="removeMyDeclarationDocumentApi"
+        :allow-ocr="false"
         @close="documentDrawerOpen = false"
       />
 
@@ -1197,7 +1093,7 @@ import DocumentSummaryBar from '@/components/registration/DocumentSummaryBar.vue
 import DocumentManagementDrawer from '@/components/registration/DocumentManagementDrawer.vue'
 import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
 import { useAuthStore } from '@/stores/auth'
-import type { PlantTreeDeclaration, PropertyApplication, PropertyDocument } from '@/stores/property'
+import type { PropertyApplication, PropertyDocument } from '@/stores/property'
 import {
   createMyDeclarationDraftApi,
   fetchMyDeclarationApi,
@@ -1213,32 +1109,24 @@ import {
 import {
   DECLARANT_CAPACITIES,
   TITLE_TYPES,
-  formatAreaDisplay,
+  documentSlotIndex,
   formatDocumentStatusLabel,
   getDocumentDisplayMeta,
   isNonIndividualOwnerType,
   isValidPhilippineContact,
   requiredDocumentTypesFor,
-  toAreaSqm,
-  todayIsoDate,
 } from '@/constants/documents'
 import {
   computeDocumentSummary,
   createEmptyDocuments,
   formatFileSize,
+  groupDocumentsByBaseType,
   isDocumentViewable,
+  mergeDocumentsFromServer,
   missingRequiredDocuments,
   rejectedDocumentsList,
+  type DocumentCardGroup,
 } from '@/utils/documents'
-import {
-  actualUseOptions,
-  buildingStructuralTypes,
-  landClassifications,
-  magaraoBarangays,
-  plantAgeBracketLabels,
-  plantBearingStatuses,
-  plantSpeciesOptions,
-} from '@/constants/assessment'
 import { parseApiError } from '@/services/apiError'
 import { useToast } from '@/composables/useToast'
 
@@ -1270,14 +1158,11 @@ const quickPreviewDoc = ref<PropertyDocument | null>(null)
 const documents = ref<PropertyDocument[]>(createEmptyDocuments())
 
 const busy = computed(() => savingDraft.value || advancingStep.value || submitting.value)
-const todayIso = todayIsoDate()
-const currentYear = new Date().getFullYear()
 const nonOwnerCapacities = DECLARANT_CAPACITIES.filter((c) => c !== 'Owner')
 
 const steps = [
-  { key: 'type', title: 'Select Declaration Type', shortTitle: 'Declaration Type', subtitle: 'Land & building' },
+  { key: 'type', title: 'Select Declaration Type', shortTitle: 'Declaration Type', subtitle: 'Land & improvements' },
   { key: 'applicant', title: 'Applicant & Declarant', shortTitle: 'Applicant', subtitle: 'Owner / representative' },
-  { key: 'property', title: 'Property & Location', shortTitle: 'Property Details', subtitle: 'Area, barangay, bounds' },
   { key: 'documents', title: 'Supporting Documents', shortTitle: 'Documents', subtitle: 'Upload requirements' },
   { key: 'review', title: 'Review & Submit', shortTitle: 'Review & Submit', subtitle: 'Confirm & submit' },
 ] as const
@@ -1306,37 +1191,83 @@ const titleTypeOptions = [
 const formData = ref({
   titleType: 'TCT',
   propertyKind: 'Land',
+  declaredBuildingCount: 1,
+  includePlantsTrees: false,
+  declaredPlantsTreesCount: 1,
   isOwnerDeclarant: true,
   declarantCapacity: 'Authorized Representative',
   declarantName: '',
   declarantAddress: '',
   declarantContact: '',
-  titleNumber: '',
-  titleDate: '',
-  surveyNumber: '',
-  cadastralLotNo: '',
-  blockNo: '',
-  landClassification: '',
-  actualUse: '',
-  totalArea: '',
-  areaUnit: 'sq.m',
   taxExempt: false,
   exemptionNotes: '',
-  street: '',
-  sitioPurok: '',
-  barangay: '',
-  northBoundary: '',
-  southBoundary: '',
-  eastBoundary: '',
-  westBoundary: '',
-  buildingClassification: '',
-  buildingActualUse: '',
-  buildingType: '',
-  floors: '',
-  buildingArea: '',
-  yearBuilt: '',
-  plantsTrees: [] as PlantTreeDeclaration[],
 })
+
+const resolvedBuildingCount = computed(() => {
+  if (formData.value.propertyKind !== 'Land with Improvements') return 0
+  const n = Math.floor(Number(formData.value.declaredBuildingCount))
+  if (!Number.isFinite(n) || n < 1) return 1
+  return Math.min(50, n)
+})
+
+const resolvedPlantsTreesCount = computed(() => {
+  if (!formData.value.includePlantsTrees) return 0
+  const n = Math.floor(Number(formData.value.declaredPlantsTreesCount))
+  if (!Number.isFinite(n) || n < 1) return 1
+  return Math.min(50, n)
+})
+
+const adjustBuildingCount = (delta: number) => {
+  const next = Math.max(1, Math.min(50, resolvedBuildingCount.value + delta))
+  formData.value.declaredBuildingCount = next
+}
+
+const adjustPlantsTreesCount = (delta: number) => {
+  const next = Math.max(1, Math.min(50, resolvedPlantsTreesCount.value + delta))
+  formData.value.declaredPlantsTreesCount = next
+}
+
+const setIncludePlantsTrees = (include: boolean) => {
+  formData.value.includePlantsTrees = include
+  if (include && (!Number.isFinite(Number(formData.value.declaredPlantsTreesCount)) || Number(formData.value.declaredPlantsTreesCount) < 1)) {
+    formData.value.declaredPlantsTreesCount = 1
+  }
+}
+
+const displayMetaFor = (type: string) =>
+  getDocumentDisplayMeta(type, formData.value.titleType, {
+    buildingCount: resolvedBuildingCount.value,
+    plantsTreesCount: resolvedPlantsTreesCount.value,
+  })
+
+const baseDisplayMetaFor = (baseType: string) =>
+  getDocumentDisplayMeta(baseType, formData.value.titleType, {
+    buildingCount: 1,
+    plantsTreesCount: 1,
+  })
+
+const groupStatusLabel = (group: DocumentCardGroup): string => {
+  if (group.rejectedCount > 0) {
+    return formatDocumentStatusLabel('Rejected', { applicationStatus: editingStatus.value })
+  }
+  if (group.supportsMultipleFiles && group.itemLabelPrefix !== 'File' && group.docs.length > 1) {
+    const targetTotal = group.requiredCount > 1 ? group.requiredCount : group.docs.length
+    if (group.verifiedCount >= targetTotal && group.verifiedCount === group.uploadedCount) {
+      return formatDocumentStatusLabel('Verified', { applicationStatus: editingStatus.value })
+    }
+    if (group.uploadedCount > 0) {
+      return `${group.uploadedCount}/${targetTotal} Uploaded`
+    }
+    return formatDocumentStatusLabel('Pending', { applicationStatus: editingStatus.value })
+  }
+  if (group.supportsMultipleFiles && group.uploadedCount > 1) {
+    if (group.verifiedCount === group.uploadedCount) {
+      return `${group.uploadedCount} Accepted`
+    }
+    return `${group.uploadedCount} Files Uploaded`
+  }
+  return formatDocumentStatusLabel(group.overallStatus, { applicationStatus: editingStatus.value })
+}
 
 const isNonIndividualOwner = computed(() =>
   isNonIndividualOwnerType(taxpayerProfile.value?.ownerType),
@@ -1352,96 +1283,6 @@ const ownerDisplayName = computed(
 
 const declarantContactValid = computed(() => isValidPhilippineContact(formData.value.declarantContact))
 
-const areaSqmHint = computed(() => {
-  if (formData.value.areaUnit !== 'hectares') return 'Size of the land parcel in square meters (sq.m).'
-  const sqm = toAreaSqm(formData.value.totalArea, 'hectares')
-  return sqm > 0
-    ? `Equivalent: ${sqm.toLocaleString('en-PH', { maximumFractionDigits: 2 })} sq.m`
-    : '1 hectare = 10,000 sq.m (up to 4 decimals).'
-})
-
-const buildingClassificationOptions = computed(() => {
-  const current = formData.value.buildingClassification
-  return current && !landClassifications.includes(current)
-    ? [...landClassifications, current]
-    : landClassifications
-})
-
-const buildingActualUseOptions = computed(() => {
-  const current = formData.value.buildingActualUse
-  return current && !actualUseOptions.includes(current)
-    ? [...actualUseOptions, current]
-    : actualUseOptions
-})
-
-const buildingStructuralTypeOptions = computed(() => {
-  const current = formData.value.buildingType
-  return current && !buildingStructuralTypes.includes(current)
-    ? [...buildingStructuralTypes, current]
-    : buildingStructuralTypes
-})
-
-const normalizeStructuralTypeOption = (raw?: string | null): string => {
-  const trimmed = (raw || '').trim()
-  if (!trimmed) return ''
-  if (buildingStructuralTypes.includes(trimmed)) return trimmed
-  const lower = trimmed.toLowerCase()
-  if (lower.includes('semi')) return 'Type II - Semi-Concrete'
-  if (lower === 'concrete' || lower.includes('reinforced') || lower === 'steel') return 'Type I - Reinforced Concrete'
-  if (lower.includes('wood') || lower.includes('timber')) return 'Type III - Strong Wood'
-  if (lower.includes('light') || lower.includes('nipa') || lower.includes('bamboo')) {
-    return 'Type IV - Light Materials / Nipa / Bamboo'
-  }
-  return trimmed
-}
-
-const yearBuiltError = computed(() => {
-  if (formData.value.yearBuilt === '') return undefined
-  const yr = Number(formData.value.yearBuilt)
-  if (!Number.isInteger(yr) || yr < 1800 || yr > currentYear) {
-    return `Year Built must be a valid year between 1800 and ${currentYear}.`
-  }
-  return undefined
-})
-
-const buildingAgeYears = computed(() => {
-  const yr = Number(formData.value.yearBuilt)
-  if (!yr || !Number.isInteger(yr) || yr < 1800 || yr > currentYear) return 0
-  return Math.max(0, currentYear - yr)
-})
-
-const buildingAgeHint = computed(
-  () => `Age: ${buildingAgeYears.value} year${buildingAgeYears.value === 1 ? '' : 's'}`,
-)
-
-const plantSpeciesSelectOptions = [...plantSpeciesOptions, 'Other']
-
-const addPlantTreeItem = () => {
-  formData.value.plantsTrees.push({
-    plantKind: 'Coconut',
-    customPlantKind: '',
-    ageBracket: '10-20 years',
-    bearingStatus: 'Bearing',
-    quantity: 50,
-  })
-}
-
-const removePlantTreeItem = (index: number) => {
-  formData.value.plantsTrees.splice(index, 1)
-}
-
-const onPlantKindSelected = (plant: PlantTreeDeclaration, value: string) => {
-  plant.plantKind = value
-  if (value !== 'Other') {
-    plant.customPlantKind = ''
-  }
-}
-
-const plantTreeDisplayName = (plant: PlantTreeDeclaration) =>
-  plant.plantKind === 'Other'
-    ? (plant.customPlantKind || '').trim() || 'Other'
-    : plant.plantKind || 'Plant'
-
 const requiredDocsForCurrent = computed(() =>
   requiredDocumentTypesFor(
     formData.value.titleType,
@@ -1449,6 +1290,7 @@ const requiredDocsForCurrent = computed(() =>
     formData.value.isOwnerDeclarant,
     2,
     formData.value.propertyKind,
+    resolvedBuildingCount.value,
   ),
 )
 
@@ -1456,11 +1298,17 @@ const docSummary = computed(() =>
   computeDocumentSummary(documents.value, {
     titleType: formData.value.titleType,
     propertyKind: formData.value.propertyKind,
-    hasPlantsTrees: formData.value.plantsTrees.length > 0,
+    hasPlantsTrees: formData.value.includePlantsTrees,
+    buildingCount: resolvedBuildingCount.value,
+    plantsTreesCount: resolvedPlantsTreesCount.value,
     taxExempt: formData.value.taxExempt,
     isOwnerDeclarant: formData.value.isOwnerDeclarant,
     checklistVersion: 2,
   }),
+)
+
+const groupedVisibleDocs = computed(() =>
+  groupDocumentsByBaseType(docSummary.value.visibleDocs, docSummary.value.requiredTypes),
 )
 
 const missingRequiredDocs = computed(() =>
@@ -1471,54 +1319,26 @@ const missingRequiredDocs = computed(() =>
     formData.value.isOwnerDeclarant,
     2,
     formData.value.propertyKind,
+    resolvedBuildingCount.value,
   ),
 )
 
 const rejectedDocs = computed(() => rejectedDocumentsList(documents.value))
-
-watch(
-  () => formData.value.titleType,
-  (t) => {
-    if (t === 'Untitled') {
-      formData.value.titleNumber = ''
-      formData.value.titleDate = ''
-    }
-  },
-)
-
-watch(
-  () => formData.value.propertyKind,
-  (k) => {
-    if (k === 'Land') {
-      formData.value.buildingClassification = ''
-      formData.value.buildingActualUse = ''
-      formData.value.buildingType = ''
-      formData.value.floors = ''
-      formData.value.buildingArea = ''
-      formData.value.yearBuilt = ''
-    } else if (k === 'Land with Improvements') {
-      if (!formData.value.buildingClassification && formData.value.landClassification) {
-        formData.value.buildingClassification = formData.value.landClassification
-      }
-      if (!formData.value.buildingActualUse) {
-        if (formData.value.actualUse) {
-          formData.value.buildingActualUse = formData.value.actualUse
-        } else if (
-          formData.value.landClassification &&
-          actualUseOptions.includes(formData.value.landClassification)
-        ) {
-          formData.value.buildingActualUse = formData.value.landClassification
-        }
-      }
-    }
-  },
-)
 
 watch(isNonIndividualOwner, (nonInd) => {
   if (nonInd) {
     formData.value.isOwnerDeclarant = false
   }
 })
+
+watch(
+  () => formData.value.propertyKind,
+  (kind) => {
+    if (kind === 'Land with Improvements' && (!Number.isFinite(Number(formData.value.declaredBuildingCount)) || Number(formData.value.declaredBuildingCount) < 1)) {
+      formData.value.declaredBuildingCount = 1
+    }
+  },
+)
 
 const openDocumentDrawer = (focusType?: string) => {
   drawerFocusDocType.value = focusType ?? null
@@ -1547,64 +1367,36 @@ const buildPayload = () => ({
       : formData.value.declarantContact.trim() || null,
   property: {
     titleType: formData.value.titleType,
-    titleNumber: formData.value.titleType === 'Untitled' ? null : formData.value.titleNumber.trim() || null,
-    titleDate: formData.value.titleType === 'Untitled' ? null : formData.value.titleDate || null,
     propertyKind: formData.value.propertyKind,
-    landClassification: formData.value.landClassification || null,
-    actualUse: formData.value.actualUse || null,
-    totalArea: formData.value.totalArea === '' ? 0 : Number(formData.value.totalArea),
-    areaUnit: formData.value.areaUnit,
-    surveyNumber: formData.value.surveyNumber.trim() || null,
-    cadastralLotNo: formData.value.cadastralLotNo.trim() || null,
-    blockNo: formData.value.blockNo.trim() || null,
-  },
-  location: {
-    street: formData.value.street.trim() || null,
-    sitioPurok: formData.value.sitioPurok.trim() || null,
-    barangay: formData.value.barangay || null,
   },
   technical: {
-    northBoundary: formData.value.northBoundary.trim() || null,
-    southBoundary: formData.value.southBoundary.trim() || null,
-    eastBoundary: formData.value.eastBoundary.trim() || null,
-    westBoundary: formData.value.westBoundary.trim() || null,
-    buildingClassification:
+    declaredBuildingCount:
       formData.value.propertyKind === 'Land with Improvements'
-        ? formData.value.buildingClassification.trim() || null
-        : null,
-    buildingActualUse:
-      formData.value.propertyKind === 'Land with Improvements'
-        ? formData.value.buildingActualUse.trim() || null
-        : null,
-    buildingType:
-      formData.value.propertyKind === 'Land with Improvements'
-        ? formData.value.buildingType.trim() || null
-        : null,
-    floors:
-      formData.value.propertyKind === 'Land with Improvements' && formData.value.floors !== ''
-        ? Number(formData.value.floors)
-        : null,
-    buildingArea:
-      formData.value.propertyKind === 'Land with Improvements' && formData.value.buildingArea !== ''
-        ? Number(formData.value.buildingArea)
-        : null,
-    yearBuilt:
-      formData.value.propertyKind === 'Land with Improvements' && formData.value.yearBuilt !== ''
-        ? Number(formData.value.yearBuilt)
-        : null,
-    plantsTrees: formData.value.plantsTrees.map((p) => ({
-      plantKind: p.plantKind,
-      customPlantKind: p.plantKind === 'Other' ? (p.customPlantKind || '').trim() || null : null,
-      ageBracket: p.ageBracket,
-      bearingStatus: p.bearingStatus,
-      quantity: Number(p.quantity) || 1,
-    })),
+        ? resolvedBuildingCount.value
+        : 0,
+    declaredPlantsTreesCount: formData.value.includePlantsTrees
+      ? resolvedPlantsTreesCount.value
+      : 0,
   },
 })
 
 const validateStep = (idx: number): string | null => {
-  if (idx === 0 && formData.value.taxExempt && !formData.value.exemptionNotes.trim()) {
-    return 'Please specify the legal basis and notes for your tax exemption claim.'
+  if (idx === 0) {
+    if (formData.value.propertyKind === 'Land with Improvements') {
+      const bCount = Number(formData.value.declaredBuildingCount)
+      if (!Number.isInteger(bCount) || bCount < 1 || bCount > 50) {
+        return 'Please enter a valid number of buildings / improvements (between 1 and 50).'
+      }
+    }
+    if (formData.value.includePlantsTrees) {
+      const pCount = Number(formData.value.declaredPlantsTreesCount)
+      if (!Number.isInteger(pCount) || pCount < 1 || pCount > 50) {
+        return 'Please enter a valid number of plant / tree groups (between 1 and 50).'
+      }
+    }
+    if (formData.value.taxExempt && !formData.value.exemptionNotes.trim()) {
+      return 'Please specify the legal basis and notes for your tax exemption claim.'
+    }
   }
 
   if (idx === 1 && !formData.value.isOwnerDeclarant) {
@@ -1613,53 +1405,6 @@ const validateStep = (idx: number): string | null => {
       return 'Enter a valid representative contact number (7–15 digits).'
     }
     if (!formData.value.declarantAddress.trim()) return 'Representative mailing address is required.'
-  }
-
-  if (idx === 2) {
-    if (formData.value.titleType !== 'Untitled' && !formData.value.titleNumber.trim()) {
-      return `${formData.value.titleType} Number is required for titled land.`
-    }
-    if (formData.value.titleDate && formData.value.titleDate > todayIso) {
-      return 'Date of Title Issuance cannot be in the future.'
-    }
-    if (!formData.value.landClassification) return 'Please select a Property Classification.'
-    if (!formData.value.totalArea || Number(formData.value.totalArea) <= 0) {
-      return 'Land Area must be greater than zero.'
-    }
-    if (!formData.value.barangay) return 'Please select a Barangay in Magarao.'
-    if (!formData.value.street.trim() && !formData.value.sitioPurok.trim()) {
-      return 'Provide either a Street Address or a Sitio / Purok.'
-    }
-    if (
-      !formData.value.northBoundary.trim() ||
-      !formData.value.southBoundary.trim() ||
-      !formData.value.eastBoundary.trim() ||
-      !formData.value.westBoundary.trim()
-    ) {
-      return 'All four adjoining boundaries (North, South, East, West) are required.'
-    }
-    if (formData.value.propertyKind === 'Land with Improvements') {
-      if (formData.value.floors !== '' && (Number(formData.value.floors) < 1 || !Number.isInteger(Number(formData.value.floors)))) {
-        return 'Number of Storeys must be a whole number of at least 1.'
-      }
-      if (formData.value.buildingArea !== '' && Number(formData.value.buildingArea) <= 0) {
-        return 'Total Floor Area must be greater than zero.'
-      }
-      if (yearBuiltError.value) {
-        return yearBuiltError.value
-      }
-    }
-    for (let i = 0; i < formData.value.plantsTrees.length; i++) {
-      const p = formData.value.plantsTrees[i]
-      if (!p.plantKind) return `Plants / Trees #${i + 1}: Please select a species.`
-      if (p.plantKind === 'Other' && !(p.customPlantKind || '').trim()) {
-        return `Plants / Trees #${i + 1}: Enter the custom plant / tree name.`
-      }
-      const qty = Number(p.quantity)
-      if (!Number.isInteger(qty) || qty < 1) {
-        return `Plants / Trees #${i + 1}: Quantity must be a whole number of at least 1.`
-      }
-    }
   }
 
   return null
@@ -1675,16 +1420,14 @@ interface Blocker {
 
 const submissionBlockers = computed<Blocker[]>(() => {
   const list: Blocker[] = []
-  for (let i = 0; i <= 2; i++) {
+  for (let i = 0; i <= 1; i++) {
     const err = validateStep(i)
     if (err) {
       list.push({ message: err, actionLabel: `Fix Step ${i + 1}`, step: i })
     }
   }
   if (missingRequiredDocs.value.length > 0) {
-    const names = missingRequiredDocs.value.map(
-      (t) => getDocumentDisplayMeta(t, formData.value.titleType).displayName,
-    )
+    const names = missingRequiredDocs.value.map((t) => displayMetaFor(t).displayName)
     list.push({
       message: `Upload required document(s): ${names.join(', ')}`,
       actionLabel: 'Upload Docs',
@@ -1694,7 +1437,7 @@ const submissionBlockers = computed<Blocker[]>(() => {
   }
   if (rejectedDocs.value.length > 0 && !missingRequiredDocs.value.some((t) => rejectedDocs.value.some((r) => r.type === t))) {
     list.push({
-      message: `Replace flagged document(s): ${rejectedDocs.value.map((d) => getDocumentDisplayMeta(d.type, formData.value.titleType).displayName).join(', ')}`,
+      message: `Replace flagged document(s): ${rejectedDocs.value.map((d) => displayMetaFor(d.type).displayName).join(', ')}`,
       actionLabel: 'Replace Docs',
       openDocs: true,
       focusDocType: rejectedDocs.value[0]?.type,
@@ -1704,7 +1447,7 @@ const submissionBlockers = computed<Blocker[]>(() => {
     list.push({
       message: 'Enter a brief summary of corrections made.',
       actionLabel: 'Add Note',
-      step: 4,
+      step: 3,
     })
   }
   return list
@@ -1721,15 +1464,7 @@ const resolveBlocker = (b: Blocker) => {
 }
 
 const syncDocumentsFromApp = (app: PropertyApplication) => {
-  const empty = createEmptyDocuments()
-  if (!app.documents?.length) {
-    documents.value = empty
-    return
-  }
-  documents.value = empty.map((slot) => {
-    const existing = app.documents!.find((d) => d.type === slot.type)
-    return existing ? { ...slot, ...existing, previewUrl: undefined } : slot
-  })
+  documents.value = mergeDocumentsFromServer(app.documents)
 }
 
 const ensureDraft = async (): Promise<boolean> => {
@@ -1770,7 +1505,7 @@ const canJumpToStep = (idx: number) => idx <= maxReachedStep.value || !!editingI
 const jumpToStep = async (idx: number) => {
   if (!canJumpToStep(idx)) return
   stepError.value = ''
-  if (idx === 3 && !editingId.value) {
+  if (idx === 2 && !editingId.value) {
     const ok = await ensureDraft()
     if (!ok) return
   }
@@ -1784,7 +1519,7 @@ const handleNextStep = async () => {
     stepError.value = err
     return
   }
-  if (currentStep.value === 2) {
+  if (currentStep.value === 1) {
     const ok = await ensureDraft()
     if (!ok) return
   }
@@ -1891,6 +1626,8 @@ const hydrateFromApplication = (app: PropertyApplication) => {
     }
   }
 
+  formData.value.taxExempt = !!app.taxExempt
+  formData.value.exemptionNotes = app.exemptionNotes || ''
   formData.value.isOwnerDeclarant = isNonIndividualOwnerType(taxpayerProfile.value?.ownerType)
     ? false
     : (app.isOwnerDeclarant ?? true)
@@ -1907,45 +1644,28 @@ const hydrateFromApplication = (app: PropertyApplication) => {
       app.property.titleType && (TITLE_TYPES as readonly string[]).includes(app.property.titleType)
         ? app.property.titleType
         : 'TCT'
-    formData.value.titleNumber = app.property.titleNumber || ''
-    formData.value.titleDate = app.property.titleDate || ''
     formData.value.propertyKind = app.property.propertyKind || 'Land'
-    formData.value.landClassification = app.property.landClassification || app.propertyType || ''
-    formData.value.actualUse = app.property.actualUse || ''
-    formData.value.totalArea = app.property.totalArea || ''
-    formData.value.areaUnit = app.property.areaUnit || 'sq.m'
-    formData.value.surveyNumber = app.property.surveyNumber || ''
-    formData.value.cadastralLotNo = app.property.cadastralLotNo || ''
-    formData.value.blockNo = app.property.blockNo || ''
   }
 
-  if (app.location) {
-    formData.value.street = app.location.street || ''
-    formData.value.sitioPurok = app.location.sitioPurok || ''
-    formData.value.barangay = app.location.barangay || app.barangay || ''
-  }
+  const buildingCountFromApp = Math.max(
+    Number(app.technical?.declaredBuildingCount ?? 0),
+    Array.isArray(app.technical?.buildings) ? app.technical.buildings.length : 0,
+  )
+  formData.value.declaredBuildingCount =
+    formData.value.propertyKind === 'Land with Improvements'
+      ? Math.max(1, buildingCountFromApp)
+      : 1
 
-  if (app.technical) {
-    formData.value.northBoundary = app.technical.northBoundary || ''
-    formData.value.southBoundary = app.technical.southBoundary || ''
-    formData.value.eastBoundary = app.technical.eastBoundary || ''
-    formData.value.westBoundary = app.technical.westBoundary || ''
-    formData.value.buildingClassification = app.technical.buildingClassification || ''
-    formData.value.buildingActualUse = app.technical.buildingActualUse || ''
-    formData.value.buildingType = normalizeStructuralTypeOption(app.technical.buildingType)
-    formData.value.floors = app.technical.floors || ''
-    formData.value.buildingArea = app.technical.buildingArea || ''
-    formData.value.yearBuilt = app.technical.yearBuilt != null && app.technical.yearBuilt !== '' ? String(app.technical.yearBuilt) : ''
-    formData.value.plantsTrees = Array.isArray(app.technical.plantsTrees)
-      ? app.technical.plantsTrees.map((p) => ({
-          plantKind: p.plantKind || 'Coconut',
-          customPlantKind: p.customPlantKind || '',
-          ageBracket: p.ageBracket || '10-20 years',
-          bearingStatus: (p.bearingStatus as 'Bearing' | 'Non-bearing' | 'N/A') || 'Bearing',
-          quantity: p.quantity ?? 1,
-        }))
-      : []
-  }
+  const hasCropDoc = (app.documents ?? []).some(
+    (d) => d.type.startsWith('Agricultural / Crop Certification') && !!d.fileName,
+  )
+  const plantsCountFromApp = Math.max(
+    Number(app.technical?.declaredPlantsTreesCount ?? 0),
+    Array.isArray(app.technical?.plantsTrees) ? app.technical.plantsTrees.length : 0,
+    hasCropDoc ? 1 : 0,
+  )
+  formData.value.includePlantsTrees = plantsCountFromApp > 0
+  formData.value.declaredPlantsTreesCount = Math.max(1, plantsCountFromApp)
 
   syncDocumentsFromApp(app)
 }

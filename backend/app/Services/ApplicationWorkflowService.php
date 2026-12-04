@@ -45,7 +45,7 @@ class ApplicationWorkflowService
 
         return DB::transaction(function () use ($application, $user) {
             $application->intake_completeness = 'Complete';
-            $application->verification_status = 'Unverified';
+            $this->documents->refreshApplicationVerificationStatus($application);
             if ($application->tax_exempt) {
                 $application->exemption_claim_status = ExemptionClaimStatus::PendingReview;
                 $application->exemption_claimed_at = $application->exemption_claimed_at ?? now();
@@ -57,15 +57,24 @@ class ApplicationWorkflowService
                 to: ApplicationStatus::UnderReview,
                 user: $user,
                 expectedFrom: [ApplicationStatus::Draft],
-                remarks: 'Submitted by Assessment Clerk for Assessor review',
+                remarks: 'Submitted by Assessment Clerk with verified documents, assigned PIN, and appraisal draft for Municipal Assessor review',
                 updateAssessorAction: false,
-                actionLabel: 'Submitted for Review',
+                actionLabel: 'Submitted Complete Packet',
             );
+
+            $assessment = $application->assessment;
+            if ($assessment && in_array($assessment->status, ['Draft', 'Returned'], true)) {
+                $this->assessments->submitForReview($assessment, $user, notifyAssessor: false);
+            }
+
+            $avLabel = $assessment
+                ? ' · AV ₱'.number_format((float) $assessment->total_assessed_value, 2)
+                : '';
 
             $this->notifications->notifyRole(
                 UserRole::MunicipalAssessor,
-                "New Registration Ready for Review ({$application->intake_ref})",
-                "{$user->full_name} submitted registration {$application->intake_ref} for {$application->taxpayer_name} ({$application->barangay}).",
+                "Complete Packet Ready for Review ({$application->intake_ref})",
+                "{$user->full_name} submitted verified registration & appraisal packet {$application->intake_ref} for {$application->taxpayer_name} ({$application->barangay}{$avLabel}).",
                 'registration_pending',
                 "/assessor/review/{$application->id}",
             );
@@ -81,8 +90,9 @@ class ApplicationWorkflowService
         $this->assertReadyForSubmission($application);
 
         return DB::transaction(function () use ($application, $user) {
+            $wasPendingIntake = $application->status === ApplicationStatus::PendingIntake;
             $application->intake_completeness = 'Complete';
-            $application->verification_status = 'Unverified';
+            $this->documents->refreshApplicationVerificationStatus($application);
             if ($application->tax_exempt) {
                 $application->exemption_claim_status = ExemptionClaimStatus::PendingReview;
                 $application->exemption_claimed_at = $application->exemption_claimed_at ?? now();
@@ -94,17 +104,26 @@ class ApplicationWorkflowService
                 to: ApplicationStatus::UnderReview,
                 user: $user,
                 expectedFrom: [ApplicationStatus::Draft, ApplicationStatus::PendingIntake],
-                remarks: $application->status === ApplicationStatus::PendingIntake
-                    ? 'Verified by Assessment Clerk and forwarded for Assessor review'
-                    : 'Submitted by Assessment Clerk for Assessor review',
+                remarks: $wasPendingIntake
+                    ? 'Verified, encoded, assigned PIN, and appraised by Assessment Clerk for Municipal Assessor review'
+                    : 'Submitted by Assessment Clerk with verified documents, assigned PIN, and appraisal for Municipal Assessor review',
                 updateAssessorAction: false,
-                actionLabel: 'Submitted for Review',
+                actionLabel: 'Submitted Complete Packet',
             );
+
+            $assessment = $application->assessment;
+            if ($assessment && in_array($assessment->status, ['Draft', 'Returned'], true)) {
+                $this->assessments->submitForReview($assessment, $user, notifyAssessor: false);
+            }
+
+            $avLabel = $assessment
+                ? ' · AV ₱'.number_format((float) $assessment->total_assessed_value, 2)
+                : '';
 
             $this->notifications->notifyRole(
                 UserRole::MunicipalAssessor,
-                "New Registration Ready for Review ({$application->intake_ref})",
-                "{$user->full_name} submitted {$application->intake_ref} for {$application->taxpayer_name} ({$application->barangay}).",
+                "Complete Packet Ready for Review ({$application->intake_ref})",
+                "{$user->full_name} submitted verified registration & appraisal packet {$application->intake_ref} for {$application->taxpayer_name} ({$application->barangay}{$avLabel}).",
                 'registration_pending',
                 "/assessor/review/{$application->id}",
             );
@@ -112,8 +131,8 @@ class ApplicationWorkflowService
             if ($application->submission_channel === 'taxpayer_portal' && $application->taxpayer_id) {
                 $this->notifications->notifyTaxpayer(
                     $application->taxpayer_id,
-                    "Declaration Forwarded to Municipal Assessor ({$application->intake_ref})",
-                    "Your online declaration {$application->intake_ref} passed initial clerk intake and is now under Municipal Assessor review.",
+                    "Declaration & Appraisal Forwarded to Municipal Assessor ({$application->intake_ref})",
+                    "Your online declaration {$application->intake_ref} has been verified and appraised by the Assessment Clerk and is now awaiting Municipal Assessor approval.",
                     'info',
                     "/taxpayer/declarations/{$application->id}",
                 );
@@ -126,9 +145,8 @@ class ApplicationWorkflowService
     }
 
     /**
-     * 1-Click Clerk Fast-Track: runs automated pre-intake screening, auto-confirms the prior
-     * record check when free of blocking conflicts, archives the Receiving Slip, and forwards
-     * a Pending_Intake online filing straight to Under_Review without opening the 6-step wizard.
+     * Clerk Fast-Track: runs pre-intake screening, confirms prior record check, verifies PIN,
+     * documents, and appraisal draft, and forwards a Pending_Intake online filing to Under_Review.
      */
     public function fastTrackToAssessor(Application $application, User $clerk, ?string $remarks = null): Application
     {
@@ -155,12 +173,12 @@ class ApplicationWorkflowService
             $this->assertReadyForSubmission($application);
 
             $application->intake_completeness = 'Complete';
-            $application->verification_status = 'Unverified';
             if ($application->tax_exempt) {
                 $application->exemption_claim_status = ExemptionClaimStatus::PendingReview;
                 $application->exemption_claimed_at = $application->exemption_claimed_at ?? now();
             }
             $application->save();
+            $this->documents->refreshApplicationVerificationStatus($application);
 
             $note = trim((string) $remarks) ?: (
                 $screening['verdict'] === 'ready'
@@ -175,8 +193,13 @@ class ApplicationWorkflowService
                 expectedFrom: [ApplicationStatus::PendingIntake],
                 remarks: $note,
                 updateAssessorAction: false,
-                actionLabel: 'Fast-Tracked to Assessor',
+                actionLabel: 'Fast-Tracked Complete Packet',
             );
+
+            $assessment = $application->assessment;
+            if ($assessment && in_array($assessment->status, ['Draft', 'Returned'], true)) {
+                $this->assessments->submitForReview($assessment, $clerk, notifyAssessor: false);
+            }
 
             $this->notifications->notifyRole(
                 UserRole::MunicipalAssessor,
@@ -489,13 +512,18 @@ class ApplicationWorkflowService
                 expectedFrom: [ApplicationStatus::Returned],
                 remarks: "Resubmitted by Clerk: {$notes}",
                 updateAssessorAction: false,
-                actionLabel: 'Resubmitted for Review',
+                actionLabel: 'Resubmitted Complete Packet',
             );
+
+            $assessment = $application->assessment;
+            if ($assessment && in_array($assessment->status, ['Draft', 'Returned'], true)) {
+                $this->assessments->submitForReview($assessment, $user, notifyAssessor: false);
+            }
 
             $this->notifications->notifyRole(
                 UserRole::MunicipalAssessor,
-                "Corrected Registration Resubmitted ({$application->intake_ref})",
-                "{$user->full_name} corrected and resubmitted {$application->intake_ref}: {$notes}",
+                "Corrected Packet Resubmitted ({$application->intake_ref})",
+                "{$user->full_name} corrected and resubmitted registration & appraisal packet {$application->intake_ref}: {$notes}",
                 'registration_pending',
                 "/assessor/review/{$application->id}",
             );
@@ -587,13 +615,13 @@ class ApplicationWorkflowService
             ]);
         }
 
-        $application->loadMissing(['propertyDetail', 'location', 'technicalData', 'currentDocuments']);
+        $application->loadMissing(['propertyDetail', 'location', 'technicalData', 'currentDocuments', 'assessment.items']);
 
-        // Gate 1: All required documents must be Verified and ZERO documents may be Rejected
+        // Gate 1: Review-by-Exception — ZERO documents may be Rejected and all required documents must be Verified (verified by Clerk or Assessor)
         $rejected = $this->documents->rejectedDocuments($application);
         if (count($rejected) > 0) {
             throw ValidationException::withMessages([
-                'documents' => 'Cannot approve while documents are marked Rejected: '.implode(', ', $rejected).'. Return the application for replacement.',
+                'documents' => 'Cannot approve while documents are marked Rejected: '.implode(', ', $rejected).'. Return the packet to the Clerk for replacement.',
             ]);
         }
 
@@ -604,13 +632,13 @@ class ApplicationWorkflowService
             ]);
         }
 
-        // Gate 2: Ensure PIN is assigned and matches valid BLGF format
-        $resolvedPin = trim((string) ($pin !== null ? $pin : ($application->propertyDetail?->pin ?? '')));
-        $resolvedArp = trim((string) ($arpNumber !== null ? $arpNumber : ($application->propertyDetail?->arp_number ?? '')));
+        // Gate 2: Ensure PIN is assigned (defaulting to Clerk-assigned PIN unless overridden by Assessor) and matches valid BLGF format
+        $resolvedPin = trim((string) ($pin !== null && trim($pin) !== '' ? $pin : ($application->propertyDetail?->pin ?? '')));
+        $resolvedArp = trim((string) ($arpNumber !== null && trim($arpNumber) !== '' ? $arpNumber : ($application->propertyDetail?->arp_number ?? '')));
 
         if ($resolvedPin === '') {
             throw ValidationException::withMessages([
-                'pin' => 'A Property Identification Number (PIN) must be assigned and confirmed before approving and activating this registration.',
+                'pin' => 'A Property Identification Number (PIN) must be assigned and confirmed before approving and issuing a Tax Declaration.',
             ]);
         }
 
@@ -637,6 +665,11 @@ class ApplicationWorkflowService
             throw ValidationException::withMessages([
                 'pin' => $firstBlocking['message'] ?? 'A duplicate active registration conflict was detected.',
             ]);
+        }
+
+        // Gate 4: If a unified appraisal packet is attached, ensure it passes final Assessor approval checks (e.g. custom "Other" plants priced)
+        if ($application->assessment) {
+            $this->assessments->validateReadyForAssessorApproval($application->assessment);
         }
 
         return DB::transaction(function () use ($application, $user, $remarks, $resolvedPin, $resolvedArp, $technicalVerification) {
@@ -681,7 +714,7 @@ class ApplicationWorkflowService
                 $techUpdate,
             );
 
-            // Establish the official Property Master Record (`properties` table) with taxability_status = 'Taxable'
+            // Establish the official Property Master Record (`properties` table)
             $property = $this->propertyRecords->establishFromApprovedApplication(
                 $application,
                 $user,
@@ -704,35 +737,66 @@ class ApplicationWorkflowService
                 remarks: $remarks,
                 updateAssessorAction: true,
                 assessorAction: 'Activated',
-                actionLabel: 'Approved & Activated',
+                actionLabel: 'Approved & Issued Tax Declaration',
             );
+
+            $freshActive = $application->fresh(['property', 'propertyDetail', 'location', 'technicalData', 'assessment.items']);
+            $assessment = $freshActive->assessment;
+
+            // If a legacy filing reached review without a pre-built appraisal, initialize one automatically
+            if (! $assessment) {
+                $assessment = $this->assessments->initializeOrSyncDraftFromRegistration($freshActive, $user, false);
+                if ($assessment && in_array($assessment->status, ['Draft', 'Returned'], true)) {
+                    $assessment = $this->assessments->submitForReview($assessment, $user, notifyAssessor: false);
+                }
+            }
+
+            $issuedTd = null;
+            if ($assessment) {
+                $assessment->update([
+                    'property_id' => $property->id,
+                    'pin' => $resolvedPin,
+                    'arp_number' => $resolvedArp !== '' ? $resolvedArp : $assessment->arp_number,
+                ]);
+                if (in_array($assessment->status, ['Draft', 'Returned'], true)) {
+                    $assessment = $this->assessments->submitForReview($assessment, $user, notifyAssessor: false);
+                }
+                if (in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
+                    $issuedTd = $this->assessments->approveAndAuthorize($assessment, $user, $remarks, notifyParties: false);
+                } else {
+                    $issuedTd = $assessment->taxDeclaration;
+                }
+            }
+
+            $tdSuffix = $issuedTd ? " and issued Tax Declaration {$issuedTd->td_number}" : '';
 
             $this->notifyClerk(
                 $application,
-                "Registration Approved ({$application->intake_ref})",
-                "Municipal Assessor {$user->full_name} approved {$application->intake_ref} and established Property Master Record PIN {$resolvedPin}.",
+                $issuedTd
+                    ? "Approved & TD Issued ({$issuedTd->td_number})"
+                    : "Registration Approved ({$application->intake_ref})",
+                "Municipal Assessor {$user->full_name} approved {$application->intake_ref}, confirmed PIN {$resolvedPin}{$tdSuffix}.",
                 'registration_approved',
             );
 
             if ($application->taxpayer_id) {
                 $this->notifications->notifyTaxpayer(
                     $application->taxpayer_id,
-                    "Property Declaration Approved ({$application->intake_ref})",
-                    "Your property declaration {$application->intake_ref} has been approved by the Municipal Assessor (PIN: {$resolvedPin}).",
+                    $issuedTd
+                        ? "Property Approved & TD Issued ({$issuedTd->td_number})"
+                        : "Property Declaration Approved ({$application->intake_ref})",
+                    "Your property declaration {$application->intake_ref} has been approved by the Municipal Assessor (PIN: {$resolvedPin}".($issuedTd ? ", Tax Declaration: {$issuedTd->td_number}, Assessed Value: ₱".number_format((float) $issuedTd->total_assessed_value, 2) : '').').',
                     'registration_approved',
                     "/taxpayer/declarations/{$application->id}",
                 );
             }
 
-            $freshActive = $application->fresh(['property', 'propertyDetail', 'location', 'technicalData']);
-
-            // Automatically pre-populate Draft Assessment (Land + Building if applicable)
-            if ($this->isSettingEnabled('autoInitializeDraftAssessment', true)) {
-                $this->assessments->autoInitializeDraftFromRegistration($freshActive, $user);
-            }
-
-            // Archive Official Registration Approval Confirmation notice
-            $this->notices->generateApprovalNotice($freshActive, $user, $resolvedPin);
+            // Archive Official Registration & TD Approval Confirmation notice
+            $this->notices->generateApprovalNotice(
+                $application->fresh(['property', 'propertyDetail', 'location', 'technicalData', 'assessment.taxDeclaration']),
+                $user,
+                $resolvedPin,
+            );
 
             return $application->fresh();
         });
@@ -757,6 +821,11 @@ class ApplicationWorkflowService
                 assessorAction: 'Returned',
                 actionLabel: 'Returned for Correction',
             );
+
+            $assessment = $application->assessment;
+            if ($assessment && in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
+                $this->assessments->returnToClerk($assessment, $user, $reason, notifyClerk: false);
+            }
 
             $this->notices->generateDeficiencyNotice($application, $user, $reason);
 
@@ -804,6 +873,11 @@ class ApplicationWorkflowService
                 actionLabel: 'Rejected',
             );
 
+            $assessment = $application->assessment;
+            if ($assessment && in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
+                $this->assessments->reject($assessment, $user, $reason, notifyClerk: false);
+            }
+
             $this->notifyClerk(
                 $application,
                 "Registration Rejected ({$application->intake_ref})",
@@ -827,12 +901,13 @@ class ApplicationWorkflowService
 
     /**
      * Validation gate for online taxpayer submission (Draft/Returned -> Pending_Intake).
-     * Enforces property, location, boundaries, declarant, and required documents, while leaving
-     * internal BLGF Prior Record Search confirmation to the Assessment Clerk during intake.
+     * Taxpayers select their declaration type, confirm applicant/declarant details, and
+     * upload required supporting documents. Property details (title number, area, location,
+     * boundaries, buildings, plants/trees) are encoded by the Assessment Clerk during intake.
      */
     private function assertReadyForTaxpayerSubmission(Application $application): void
     {
-        $application->loadMissing(['taxpayer', 'propertyDetail', 'location', 'technicalData', 'currentDocuments']);
+        $application->loadMissing(['taxpayer', 'propertyDetail', 'currentDocuments']);
         $errors = [];
 
         $tp = $application->taxpayer;
@@ -860,49 +935,12 @@ class ApplicationWorkflowService
         }
 
         $prop = $application->propertyDetail;
-        if (! $prop || (float) $prop->total_area <= 0) {
-            $errors['property.totalArea'] = ['Total property area must be greater than zero.'];
-        }
-        if (! $prop || trim((string) $prop->land_classification) === '' || ! in_array($prop->land_classification, DocumentTypes::PROPERTY_TYPES, true)) {
-            $errors['property.landClassification'] = ['Please select a declared property classification.'];
-        }
         $titleType = trim((string) ($prop?->title_type ?? ''));
-        $isUntitled = strcasecmp($titleType, 'Untitled') === 0;
         if ($titleType === '') {
             $errors['property.titleType'] = ['Please select an Ownership / Title Type (TCT, OCT, or Untitled).'];
-        } elseif (! $isUntitled && trim((string) ($prop?->title_number ?? '')) === '') {
-            $errors['property.titleNumber'] = ["Title number is required for {$titleType} properties."];
         }
         if ($application->tax_exempt && trim((string) $application->exemption_notes) === '') {
             $errors['exemptionNotes'] = ['Please specify the basis for your tax exemption claim.'];
-        }
-
-        $loc = $application->location;
-        $barangay = trim((string) ($loc?->barangay ?? $application->barangay));
-        if ($barangay === '' || ! in_array($barangay, MagaraoBarangays::LIST, true)) {
-            $errors['location.barangay'] = ['Please select a valid Magarao barangay.'];
-        }
-        $hasStreetOrSitio = trim((string) ($loc?->street ?? '')) !== '' || trim((string) ($loc?->sitio_purok ?? '')) !== '';
-        if (! $hasStreetOrSitio) {
-            $errors['location.street'] = ['Please provide a Street Address or Sitio / Purok.'];
-        }
-
-        $tech = $application->technicalData;
-        $missingBoundaries = [];
-        if (trim((string) ($tech?->north_boundary ?? '')) === '') {
-            $missingBoundaries[] = 'North';
-        }
-        if (trim((string) ($tech?->south_boundary ?? '')) === '') {
-            $missingBoundaries[] = 'South';
-        }
-        if (trim((string) ($tech?->east_boundary ?? '')) === '') {
-            $missingBoundaries[] = 'East';
-        }
-        if (trim((string) ($tech?->west_boundary ?? '')) === '') {
-            $missingBoundaries[] = 'West';
-        }
-        if (count($missingBoundaries) > 0) {
-            $errors['technical.boundaries'] = ['Please provide all four adjoining boundaries. Missing: '.implode(', ', $missingBoundaries).'.'];
         }
 
         $missingDocs = $this->documents->missingRequired($application);
@@ -989,7 +1027,10 @@ class ApplicationWorkflowService
         if ($prop && $titleType !== '' && ! $isUntitled && trim((string) $prop->title_number) === '') {
             $errors['property.titleNumber'] = ["Title / Patent Number is required for {$titleType} properties."];
         }
-        if ($prop && trim((string) $prop->pin) !== '' && ! preg_match(ValidPinFormat::REGEX, trim((string) $prop->pin))) {
+        $pinValue = trim((string) ($prop?->pin ?? ''));
+        if ($pinValue === '') {
+            $errors['property.pin'] = ['Assign a BLGF Property Identification Number (PIN) before submitting to the Municipal Assessor.'];
+        } elseif (! preg_match(ValidPinFormat::REGEX, $pinValue)) {
             $errors['property.pin'] = ['PIN must follow the numeric BLGF format (e.g., 026-20-0001-001-01 or 026-20-0001-01-01).'];
         }
         if ($prop && (bool) $prop->has_source_conflict && trim((string) $prop->source_conflict_notes) === '') {
@@ -1031,7 +1072,7 @@ class ApplicationWorkflowService
             }
         }
 
-        // 4. Required documents gate + zero rejected optional/conditional documents
+        // 4. Required documents uploaded AND Clerk-verified + zero rejected documents
         $missing = $this->documents->missingRequired($application);
         if (count($missing) > 0) {
             $errors['documents'] = ['Please upload (or replace rejected) required documents: '.implode(', ', $missing).'.'];
@@ -1042,11 +1083,30 @@ class ApplicationWorkflowService
             $errors['documents'] = ['Please replace or remove rejected supporting document(s) before submitting: '.implode(', ', $rejectedDocs).'.'];
         }
 
+        $unverified = $this->documents->unverifiedRequired($application);
+        if (count($unverified) > 0 && count($missing) === 0 && count($rejectedDocs) === 0) {
+            $errors['documents'] = ['Please verify all required documents during clerk intake before submitting: '.implode(', ', $unverified).'.'];
+        }
+
         // 5. Blocking duplicate property check
         $dupCheck = $this->duplicates->checkApplication($application);
         if ($dupCheck['hasBlocking']) {
             $first = collect($dupCheck['matches'])->firstWhere('severity', 'blocking');
             $errors['duplicate'] = [$first['message'] ?? 'Duplicate property conflict detected.'];
+        }
+
+        // 6. Appraisal & Valuation draft completeness (Option B unified clerk pipeline)
+        $assessment = $application->assessment()->with('items')->first();
+        if (! $assessment || $assessment->items->isEmpty()) {
+            $errors['assessment'] = ['Complete and save the Appraisal & Valuation draft (Step 6) before submitting the packet to the Municipal Assessor.'];
+        } else {
+            try {
+                $this->assessments->validateReadyForSubmission($assessment);
+            } catch (ValidationException $ve) {
+                foreach ($ve->errors() as $key => $msgs) {
+                    $errors["assessment.{$key}"] = $msgs;
+                }
+            }
         }
 
         if (count($errors) > 0) {

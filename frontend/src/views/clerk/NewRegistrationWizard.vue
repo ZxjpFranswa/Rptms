@@ -86,7 +86,15 @@
             </p>
           </div>
 
-          <div class="flex items-center gap-2 flex-shrink-0 self-start sm:self-center">
+          <div class="flex items-center gap-2 flex-wrap flex-shrink-0 self-start sm:self-center">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition"
+              @click="openOcrModal()"
+            >
+              <SparklesIcon class="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              <span>Scan Document (OCR)</span>
+            </button>
             <button
               type="button"
               class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition"
@@ -188,8 +196,8 @@
             </div>
           </div>
 
-          <!-- Desktop 6-Step Horizontal Stepper -->
-          <ol class="hidden lg:grid grid-cols-6 gap-2">
+          <!-- Desktop 7-Step Horizontal Stepper -->
+          <ol class="hidden lg:grid grid-cols-7 gap-1.5">
             <li v-for="(step, index) in stepConfigs" :key="step.key" class="relative flex items-center">
               <button
                 type="button"
@@ -807,21 +815,22 @@
                     Property Identifiers
                   </h3>
                 </div>
-                <span class="text-[11px] font-medium px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
-                  Optional at initial intake
+                <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200">
+                  Required before submission
                 </span>
               </div>
               <p class="text-xs text-gray-500 dark:text-gray-400 -mt-2">
-                Leave blank for brand-new registrations; the Municipal Assessor confirms or assigns the official BLGF PIN prior to activation.
+                Assign the official BLGF PIN after verifying the parcel on the Tax Map (or use Auto-Suggest below). The Municipal Assessor confirms this PIN upon final approval.
               </p>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div class="space-y-1.5">
                   <FormInput
                     v-model="formData.pin"
                     label="PIN (Property Identification Number)"
-                    placeholder="Optional (e.g. 026-20-0001-001-01)"
+                    placeholder="Required (e.g. 026-20-0001-001-01)"
                     hint="BLGF numeric format: 026-20-BBBB-SSS-PP (Camarines Sur: 026, Magarao: 20)."
                     :error="formData.pin.trim() && !pinFormatValid ? 'PIN must match numeric BLGF format (e.g. 026-20-0001-001-01).' : undefined"
+                    required
                   />
                   <div class="flex items-center justify-between gap-2">
                     <button
@@ -1176,10 +1185,29 @@
                   <h3 class="text-xs font-bold uppercase tracking-wider text-primary-800 dark:text-primary-400">
                     Building / Improvement Details
                   </h3>
+                  <span
+                    class="text-[11px] font-medium px-2 py-0.5 rounded"
+                    :class="
+                      formData.propertyKind === 'Land with Improvements'
+                        ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200'
+                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                    "
+                  >
+                    {{
+                      formData.propertyKind === 'Land with Improvements'
+                        ? `${formData.buildings.length} building${formData.buildings.length === 1 ? '' : 's'} — Linked to Parcel`
+                        : 'Vacant Land (No Building)'
+                    }}
+                  </span>
                 </div>
-                <span class="text-[11px] font-medium px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
-                  {{ formData.propertyKind === 'Land with Improvements' ? 'Active — Linked to Parcel' : 'Vacant Land (No Building)' }}
-                </span>
+                <button
+                  v-if="formData.propertyKind === 'Land with Improvements'"
+                  type="button"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold text-primary-800 dark:text-primary-300 border border-primary-300 dark:border-primary-700 hover:bg-primary-50 dark:hover:bg-primary-900/30 whitespace-nowrap transition"
+                  @click="addBuildingItem"
+                >
+                  + Add Building
+                </button>
               </div>
 
               <template v-if="formData.propertyKind === 'Land with Improvements'">
@@ -1198,61 +1226,88 @@
                   </button>
                 </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-                  <FormSelect
-                    v-model="formData.buildingClassification"
-                    label="Classification"
-                    :options="buildingClassificationOptions"
-                    placeholder="Select classification"
-                  />
-                  <FormSelect
-                    v-model="formData.buildingActualUse"
-                    label="Actual Use"
-                    :options="buildingActualUseOptions"
-                    placeholder="Select actual use"
-                  />
-                  <FormSelect
-                    v-model="formData.buildingType"
-                    label="Structural Type"
-                    :options="buildingStructuralTypeOptions"
-                    placeholder="Select structural type"
-                  />
-                  <FormInput
-                    v-model="formData.buildingArea"
-                    label="Total Floor Area (all storeys) (sq.m)"
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    placeholder="e.g. 200"
-                    hint="Enter the combined floor area, not only the ground-floor footprint."
-                    :error="formData.buildingArea !== '' && Number(formData.buildingArea) <= 0 ? 'Floor area must be greater than zero.' : undefined"
-                  />
-                </div>
+                <div class="space-y-3">
+                  <div
+                    v-for="(bldg, bIdx) in formData.buildings"
+                    :key="bIdx"
+                    class="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/40 p-4 space-y-4"
+                  >
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200">
+                          BUILDING #{{ bIdx + 1 }}
+                        </span>
+                        <span class="text-xs font-semibold text-purple-700 dark:text-purple-300">
+                          {{ buildingSummaryLabel(bldg) }}
+                        </span>
+                      </div>
+                      <button
+                        v-if="formData.buildings.length > 1"
+                        type="button"
+                        class="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline"
+                        @click="removeBuildingItem(bIdx)"
+                      >
+                        Remove Building
+                      </button>
+                    </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
-                  <FormInput
-                    v-model="formData.floors"
-                    label="Number of Storeys"
-                    type="number"
-                    min="1"
-                    step="1"
-                    placeholder="e.g. 2"
-                    :error="formData.floors !== '' && (Number(formData.floors) < 1 || !Number.isInteger(Number(formData.floors))) ? 'Must be a whole number of at least 1.' : undefined"
-                  />
-                  <FormInput
-                    v-model="formData.yearBuilt"
-                    label="Year Built"
-                    type="number"
-                    min="1800"
-                    :max="currentYear"
-                    step="1"
-                    :placeholder="`e.g. ${currentYear - 5}`"
-                    :hint="buildingAgeHint"
-                    :error="yearBuiltError"
-                  />
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
+                      <FormSelect
+                        v-model="bldg.classification"
+                        label="Classification"
+                        :options="buildingClassificationOptionsFor(bldg)"
+                        placeholder="Select classification"
+                      />
+                      <FormSelect
+                        v-model="bldg.actualUse"
+                        label="Actual Use"
+                        :options="buildingActualUseOptionsFor(bldg)"
+                        placeholder="Select actual use"
+                      />
+                      <FormSelect
+                        v-model="bldg.structuralType"
+                        label="Structural Type"
+                        :options="buildingStructuralTypeOptionsFor(bldg)"
+                        placeholder="Select structural type"
+                      />
+                      <FormInput
+                        v-model="bldg.buildingArea"
+                        label="Total Floor Area (all storeys) (sq.m)"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        placeholder="e.g. 200"
+                        hint="Enter the combined floor area, not only the ground-floor footprint."
+                        :error="bldg.buildingArea !== '' && Number(bldg.buildingArea) <= 0 ? 'Floor area must be greater than zero.' : undefined"
+                      />
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
+                      <FormInput
+                        v-model="bldg.floors"
+                        label="Number of Storeys"
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder="e.g. 2"
+                        :error="bldg.floors !== '' && (Number(bldg.floors) < 1 || !Number.isInteger(Number(bldg.floors))) ? 'Must be a whole number of at least 1.' : undefined"
+                      />
+                      <FormInput
+                        v-model="bldg.yearBuilt"
+                        label="Year Built"
+                        type="number"
+                        min="1800"
+                        :max="currentYear"
+                        step="1"
+                        :placeholder="`e.g. ${currentYear - 5}`"
+                        :hint="buildingAgeHintFor(bldg)"
+                        :error="buildingYearBuiltError(bldg)"
+                      />
+                    </div>
+                  </div>
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                  Carried forward automatically into Appraisal &amp; Assessment to pre-populate the Building valuation item and depreciation schedule.
+                  All declared buildings are carried forward automatically into Appraisal &amp; Assessment to pre-populate Building valuation items and depreciation schedules.
                 </p>
               </template>
 
@@ -1399,6 +1454,74 @@
                 </div>
               </div>
             </section>
+
+            <!-- Section 4D: Tax Mapping & Ocular Inspection (Clerk Field Verification) -->
+            <section class="p-5 sm:px-7 space-y-4">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-primary-800 dark:text-primary-400">
+                    Tax Mapping &amp; Ocular Inspection (Clerk Verification)
+                  </h3>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                    Record TMCR tax-map plotting reference and site/ocular inspection findings for the Municipal Assessor's review.
+                  </p>
+                </div>
+                <span class="text-[11px] font-medium px-2 py-0.5 rounded bg-primary-50 dark:bg-primary-900/40 text-primary-800 dark:text-primary-300">
+                  Carried to Assessor Summary
+                </span>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <FormInput
+                  v-model="formData.mappingReference"
+                  label="Tax Map / TMCR Section Reference"
+                  placeholder="e.g. TMCR Brgy. 0001 · Sec. 001 · Parcel 04"
+                  hint="Barangay Tax Map Control Roll reference confirming no overlap."
+                />
+                <FormInput
+                  v-model="formData.ocularInspectionDate"
+                  label="Ocular Inspection Date"
+                  type="date"
+                  :max="todayIso"
+                  :error="formData.ocularInspectionDate && formData.ocularInspectionDate > todayIso ? 'Ocular inspection date cannot be in the future.' : undefined"
+                  hint="Date physical property & improvements were inspected."
+                />
+              </div>
+
+              <label
+                class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition text-xs"
+                :class="
+                  formData.boundariesVerified
+                    ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-100'
+                    : 'bg-gray-50 dark:bg-gray-900/50 border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200'
+                "
+              >
+                <input
+                  v-model="formData.boundariesVerified"
+                  type="checkbox"
+                  class="mt-0.5 w-4 h-4 rounded border-gray-400 text-primary-700 focus:ring-primary-500"
+                />
+                <span>
+                  I confirm parcel boundaries, actual land use, and any improvements were checked against the Tax Map / ocular inspection.
+                </span>
+              </label>
+
+              <div>
+                <label
+                  for="technical-verification-notes"
+                  class="block text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1.5"
+                >
+                  Field Inspection &amp; Tax Mapping Notes (Optional)
+                </label>
+                <textarea
+                  id="technical-verification-notes"
+                  v-model="formData.technicalVerificationNotes"
+                  rows="2"
+                  placeholder="Optional road frontage, topography, building condition, or witness notes from ocular inspection..."
+                  class="w-full px-3.5 py-2 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 resize-y"
+                />
+              </div>
+            </section>
           </div>
 
           <!-- ============================================================ -->
@@ -1454,74 +1577,155 @@
                 </span>
               </div>
 
+              <!-- Clerk Counter / Online Document Verification Bar -->
+              <div
+                v-if="editingId && unverifiedUploadedDocs.length > 0"
+                class="p-3.5 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div class="text-xs text-indigo-950 dark:text-indigo-200">
+                  <p class="font-bold">
+                    {{ unverifiedUploadedDocs.length }} uploaded document{{ unverifiedUploadedDocs.length === 1 ? '' : 's' }} awaiting Clerk verification
+                  </p>
+                  <p class="text-indigo-800 dark:text-indigo-300 mt-0.5">
+                    Preview online taxpayer uploads and verify authenticity before submitting to the Municipal Assessor. Counter uploads are verified automatically.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  :disabled="verifyingAllDocs"
+                  class="px-3.5 py-2 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap self-start sm:self-center shadow-sm transition"
+                  @click="handleVerifyAllDocs"
+                >
+                  {{ verifyingAllDocs ? 'Verifying...' : `✓ Verify All Uploaded (${unverifiedUploadedDocs.length})` }}
+                </button>
+              </div>
+              <div
+                v-else-if="docSummary.uploadedTotal > 0 && unverifiedUploadedDocs.length === 0 && rejectedDocs.length === 0"
+                class="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 flex items-center gap-2"
+              >
+                <CheckCircleIcon class="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
+                <span>
+                  <strong>All {{ docSummary.uploadedTotal }} uploaded document{{ docSummary.uploadedTotal === 1 ? '' : 's' }} are Clerk-verified</strong> and ready for Municipal Assessor review-by-exception.
+                </span>
+              </div>
+
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div
-                  v-for="doc in requiredDocItems"
-                  :key="doc.type"
+                  v-for="group in groupedRequiredDocItems"
+                  :key="group.baseType"
                   class="p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 transition"
                   :class="
-                    doc.uploadStatus === 'Rejected'
+                    group.overallStatus === 'Rejected'
                       ? 'border-red-300 dark:border-red-800 bg-red-50/40 dark:bg-red-950/20'
-                      : doc.uploadStatus === 'Verified' || doc.uploadStatus === 'Uploaded'
+                      : group.uploadedCount > 0
                         ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/20 dark:bg-emerald-950/10'
                         : 'border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/40'
                   "
                 >
                   <div class="flex items-start justify-between gap-2">
-                    <div class="min-w-0">
-                      <p class="text-sm font-semibold text-gray-900 dark:text-white leading-snug">
-                        {{ getDocumentDisplayMeta(doc.type, formData.titleType).displayName }}
-                      </p>
-                      <p v-if="doc.fileName" class="text-xs text-gray-600 dark:text-gray-300 truncate mt-0.5" :title="doc.fileName">
-                        {{ doc.fileName }}
-                        <span v-if="doc.fileSize" class="text-gray-400"> ({{ formatFileSize(doc.fileSize) }})</span>
-                      </p>
+                    <div class="min-w-0 space-y-1">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <p class="text-sm font-semibold text-gray-900 dark:text-white leading-snug">
+                          {{ getDocumentDisplayMeta(group.baseType, formData.titleType, { buildingCount: 1, plantsTreesCount: 1 }).displayName }}
+                        </p>
+                        <span
+                          v-if="group.itemLabelPrefix !== 'File' && group.requiredCount > 1"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200"
+                        >
+                          {{ group.uploadedCount }}/{{ group.requiredCount }} {{ group.itemLabelPrefix.toLowerCase() }}s
+                        </span>
+                        <span
+                          v-else-if="group.uploadedCount > 1"
+                          class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200"
+                        >
+                          {{ group.uploadedCount }} files
+                        </span>
+                      </div>
+                      <template v-if="group.docs.some((d) => d.fileName)">
+                        <p
+                          v-for="fileDoc in group.docs.filter((d) => d.fileName)"
+                          :key="fileDoc.type"
+                          class="text-xs text-gray-600 dark:text-gray-300 truncate"
+                          :title="fileDoc.fileName"
+                        >
+                          <strong v-if="group.requiredCount > 1 || group.uploadedCount > 1" class="text-[11px] text-primary-700 dark:text-primary-400 mr-1">
+                            #{{ documentSlotIndex(fileDoc.type) ?? 1 }}
+                          </strong>
+                          {{ fileDoc.fileName }}
+                          <span v-if="fileDoc.fileSize" class="text-gray-400"> ({{ formatFileSize(fileDoc.fileSize) }})</span>
+                        </p>
+                      </template>
                       <p v-else class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                         No file attached yet
                       </p>
                     </div>
                     <StatusBadge
-                      :status="doc.uploadStatus"
-                      :label="formatDocumentStatusLabel(doc.uploadStatus, { applicationStatus: editingStatus })"
+                      :status="group.overallStatus"
+                      :label="
+                        group.requiredCount > 1 && group.uploadedCount > 0 && group.uploadedCount < group.requiredCount && group.rejectedCount === 0
+                          ? `${group.uploadedCount}/${group.requiredCount} Uploaded`
+                          : formatDocumentStatusLabel(group.overallStatus, { applicationStatus: editingStatus })
+                      "
                     />
                   </div>
 
                   <p
-                    v-if="doc.uploadStatus === 'Rejected' && doc.rejectionRemarks"
+                    v-if="group.docs.some((d) => d.uploadStatus === 'Rejected' && d.rejectionRemarks)"
                     class="text-xs text-red-800 dark:text-red-200 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg px-2.5 py-1.5"
                   >
-                    <strong>Returned reason:</strong> {{ doc.rejectionRemarks }}
+                    <strong>Returned reason:</strong>
+                    {{ group.docs.find((d) => d.uploadStatus === 'Rejected' && d.rejectionRemarks)?.rejectionRemarks }}
                   </p>
 
-                  <div class="flex items-center justify-end gap-2 pt-0.5">
+                  <div class="flex items-center justify-end gap-1.5 flex-wrap pt-0.5">
                     <button
-                      v-if="isDocumentViewable(doc)"
+                      v-if="group.docs.find((d) => isDocumentViewable(d))"
                       type="button"
                       class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary-800 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30 transition"
-                      @click="quickPreviewDoc = { ...doc, previewUrl: undefined }"
+                      @click="quickPreviewDoc = { ...group.docs.find((d) => isDocumentViewable(d))!, previewUrl: undefined }"
                     >
                       <EyeIcon class="w-3.5 h-3.5" />
                       <span>Preview</span>
                     </button>
                     <button
+                      v-if="editingId && group.docs.some((d) => d.fileName && d.uploadStatus === 'Uploaded')"
+                      type="button"
+                      :disabled="!!verifyingDocType"
+                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 transition"
+                      @click="handleVerifyGroupDocs(group.docs)"
+                    >
+                      <span>{{ verifyingDocType && group.docs.some((d) => d.type === verifyingDocType) ? '...' : '✓ Verify' }}</span>
+                    </button>
+                    <button
+                      v-if="editingId && group.docs.find((d) => d.fileName && d.uploadStatus !== 'Rejected')"
+                      type="button"
+                      :disabled="!!verifyingDocType"
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 disabled:opacity-50 transition"
+                      @click="flagDocTarget = group.docs.find((d) => d.fileName && d.uploadStatus !== 'Rejected') || null"
+                    >
+                      <span>Flag</span>
+                    </button>
+                    <button
                       type="button"
                       class="inline-flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold transition"
                       :class="
-                        doc.uploadStatus === 'Rejected'
+                        group.overallStatus === 'Rejected'
                           ? 'bg-red-600 hover:bg-red-700 text-white'
-                          : doc.fileName
+                          : group.uploadedCount > 0
                             ? 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-600'
                             : 'bg-primary-800 hover:bg-primary-900 text-white'
                       "
-                      @click="openDocumentDrawer(doc.type)"
+                      @click="openDocumentDrawer(group.baseType)"
                     >
                       <span>
                         {{
-                          doc.uploadStatus === 'Rejected'
+                          group.overallStatus === 'Rejected'
                             ? 'Replace in Drawer'
-                            : doc.fileName
-                              ? 'Manage'
-                              : 'Upload in Drawer'
+                            : group.supportsMultipleFiles && group.uploadedCount > 0
+                              ? 'Add / Manage'
+                              : group.uploadedCount > 0
+                                ? 'Manage'
+                                : 'Upload in Drawer'
                         }}
                       </span>
                     </button>
@@ -1578,18 +1782,78 @@
           </div>
 
           <!-- ============================================================ -->
-          <!-- STEP 6: Comprehensive Review & Submit                        -->
+          <!-- STEP 6: Appraisal & Valuation (Unified Clerk Computation)    -->
           <!-- ============================================================ -->
           <div
             v-if="currentStep === 5"
             class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm divide-y divide-gray-200 dark:divide-gray-700"
           >
+            <div class="px-5 sm:px-7 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 class="text-base sm:text-lg font-bold text-primary-900 dark:text-white">
+                  6. Appraisal &amp; Valuation
+                </h2>
+                <p class="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
+                  Compute SMV market value, assessment levels, and assessed value for land, buildings, and plants/trees before forwarding the complete packet to the Municipal Assessor.
+                </p>
+              </div>
+              <button
+                v-if="editingId"
+                type="button"
+                :disabled="syncingWizardAssessment"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-primary-800 dark:text-primary-200 bg-primary-50 dark:bg-primary-900/40 border border-primary-200 dark:border-primary-800 hover:bg-primary-100 disabled:opacity-50 whitespace-nowrap self-start sm:self-center transition"
+                @click="handleForceSyncAssessment"
+              >
+                <span>{{ syncingWizardAssessment ? 'Syncing...' : '↻ Sync from Property Details' }}</span>
+              </button>
+            </div>
+
+            <div class="p-4 sm:p-6">
+              <div
+                v-if="syncingWizardAssessment || !editingId"
+                class="p-8 text-center space-y-2 text-sm text-gray-500 dark:text-gray-400"
+              >
+                <p class="font-semibold text-gray-700 dark:text-gray-200">
+                  {{ syncingWizardAssessment ? 'Preparing Appraisal Draft from Property Details...' : 'Initializing registration draft...' }}
+                </p>
+                <p class="text-xs">
+                  Carrying over parcel area, classification, declared buildings, and plants/trees into the valuation table.
+                </p>
+              </div>
+              <AssessmentPanel
+                v-else
+                :key="assessmentPanelKey"
+                :application-id="editingId"
+                role="clerk"
+                :embedded-in-wizard="true"
+                :barangay="formData.barangay"
+                :default-pin="formData.pin"
+                :default-arp="formData.arpNumber"
+                :default-classification="formData.landClassification || 'Residential'"
+                :default-actual-use="formData.actualUse"
+                :default-area="toAreaSqm(formData.totalArea, formData.areaUnit)"
+                :default-buildings="formData.buildings"
+                :default-plants-trees="formData.plantsTrees"
+                :tax-exempt="formData.taxExempt"
+                :exemption-notes="formData.exemptionNotes"
+                @changed="refreshWizardAssessment"
+              />
+            </div>
+          </div>
+
+          <!-- ============================================================ -->
+          <!-- STEP 7: Comprehensive Review & Submit                        -->
+          <!-- ============================================================ -->
+          <div
+            v-if="currentStep === 6"
+            class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm divide-y divide-gray-200 dark:divide-gray-700"
+          >
             <div class="px-5 sm:px-7 py-4">
               <h2 class="text-base sm:text-lg font-bold text-primary-900 dark:text-white">
-                6. Review &amp; Submit Registration
+                7. Review &amp; Submit Complete Packet
               </h2>
               <p class="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-                Confirm all encoded details and uploaded documents before forwarding to the Municipal Assessor.
+                Confirm property details, BLGF PIN, Clerk-verified documents, and computed appraisal before submitting to the Municipal Assessor for final approval and Tax Declaration issuance.
               </p>
             </div>
 
@@ -1613,9 +1877,21 @@
                   </span>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
-                  <div :class="missingRequiredDocs.length === 0 ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-red-700 dark:text-red-400 font-semibold'">
-                    {{ missingRequiredDocs.length === 0 ? '✓ Required documents complete' : `✗ ${missingRequiredDocs.length} required doc(s) missing/returned` }}
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                  <div :class="pinAssignedValid ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-red-700 dark:text-red-400 font-semibold'">
+                    {{ pinAssignedValid ? `✓ BLGF PIN assigned (${formData.pin.trim()})` : '✗ BLGF PIN required' }}
+                  </div>
+                  <div :class="missingRequiredDocs.length === 0 && unverifiedRequiredDocs.length === 0 ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-red-700 dark:text-red-400 font-semibold'">
+                    {{
+                      missingRequiredDocs.length > 0
+                        ? `✗ ${missingRequiredDocs.length} required doc(s) missing/returned`
+                        : unverifiedRequiredDocs.length > 0
+                          ? `✗ ${unverifiedRequiredDocs.length} required doc(s) not Clerk-verified`
+                          : '✓ Required documents uploaded & verified'
+                    }}
+                  </div>
+                  <div :class="wizardAssessmentValid ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-red-700 dark:text-red-400 font-semibold'">
+                    {{ wizardAssessmentValid ? '✓ Appraisal & valuation saved' : '✗ Appraisal draft incomplete' }}
                   </div>
                   <div :class="!duplicateCheck?.hasBlocking ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-red-700 dark:text-red-400 font-semibold'">
                     {{ !duplicateCheck?.hasBlocking ? '✓ No blocking duplicates' : '✗ Blocking duplicate conflict' }}
@@ -1759,7 +2035,7 @@
                       <span>Edit</span>
                     </button>
                   </div>
-                  <p class="text-xs"><span class="text-gray-500">PIN / ARP:</span> {{ formData.pin || 'Pending Assessor Assignment' }} · {{ formData.arpNumber || '—' }}</p>
+                  <p class="text-xs"><span class="text-gray-500">PIN / ARP:</span> <strong class="font-mono">{{ formData.pin || 'Missing (Required)' }}</strong> · {{ formData.arpNumber || '—' }}</p>
                   <p class="text-xs"><span class="text-gray-500">Title:</span> {{ formData.titleType || '—' }} {{ formData.titleNumber ? `(${formData.titleNumber})` : '' }} {{ formData.titleDate ? `· ${formData.titleDate}` : '' }}</p>
                   <p class="text-xs"><span class="text-gray-500">Survey / Lot / Block:</span> {{ [formData.surveyNumber, formData.cadastralLotNo, formData.blockNo].filter(Boolean).join(' · ') || '—' }}</p>
                   <p class="text-xs"><span class="text-gray-500">Kind / Class:</span> {{ formData.propertyKind }} · {{ formData.landClassification || '—' }}</p>
@@ -1786,18 +2062,16 @@
                     <span class="text-gray-500">E:</span> {{ formData.eastBoundary || '—' }} ·
                     <span class="text-gray-500">W:</span> {{ formData.westBoundary || '—' }}
                   </p>
-                  <div v-if="formData.propertyKind === 'Land with Improvements'" class="text-xs text-primary-800 dark:text-primary-300 pt-1.5 border-t border-gray-100 dark:border-gray-700 space-y-0.5">
-                    <p>
-                      <strong>Building / Improvement:</strong>
-                      {{ formData.buildingType || 'Unspecified structural type' }}
-                      <template v-if="formData.buildingClassification"> · {{ formData.buildingClassification }}</template>
-                      <template v-if="formData.buildingActualUse"> ({{ formData.buildingActualUse }})</template>
-                    </p>
-                    <p class="text-gray-600 dark:text-gray-400">
-                      <template v-if="formData.buildingArea">{{ formData.buildingArea }} sq.m</template>
-                      <template v-else>Floor area not set</template>
-                      <template v-if="formData.floors"> · {{ formData.floors }} storey{{ Number(formData.floors) === 1 ? '' : 's' }}</template>
-                      <template v-if="formData.yearBuilt"> · Built {{ formData.yearBuilt }} ({{ buildingAgeHint }})</template>
+                  <div v-if="formData.propertyKind === 'Land with Improvements' && formData.buildings.length > 0" class="text-xs text-primary-800 dark:text-primary-300 pt-1.5 border-t border-gray-100 dark:border-gray-700 space-y-1">
+                    <p><strong>Building{{ formData.buildings.length === 1 ? ' / Improvement' : `s / Improvements (${formData.buildings.length})` }}:</strong></p>
+                    <p v-for="(bldg, bIdx) in formData.buildings" :key="bIdx" class="text-gray-700 dark:text-gray-300">
+                      • <strong>#{{ bIdx + 1 }}:</strong>
+                      {{ bldg.structuralType || 'Unspecified structural type' }}
+                      <template v-if="bldg.classification"> · {{ bldg.classification }}</template>
+                      <template v-if="bldg.actualUse"> ({{ bldg.actualUse }})</template>
+                      <template v-if="bldg.buildingArea"> · {{ bldg.buildingArea }} sq.m</template>
+                      <template v-if="bldg.floors"> · {{ bldg.floors }} storey{{ Number(bldg.floors) === 1 ? '' : 's' }}</template>
+                      <template v-if="bldg.yearBuilt"> · Built {{ bldg.yearBuilt }} ({{ buildingAgeHintFor(bldg) }})</template>
                     </p>
                   </div>
                   <div v-if="formData.plantsTrees.length > 0" class="text-xs text-emerald-800 dark:text-emerald-300 pt-1.5 border-t border-gray-100 dark:border-gray-700 space-y-0.5">
@@ -1805,6 +2079,14 @@
                     <p v-for="(plant, idx) in formData.plantsTrees" :key="idx" class="text-gray-700 dark:text-gray-300">
                       • {{ plantTreeDisplayName(plant) }} ({{ plant.ageBracket }}, {{ plant.bearingStatus }}) × {{ plant.quantity }}
                     </p>
+                  </div>
+                  <div
+                    v-if="formData.mappingReference || formData.ocularInspectionDate || formData.boundariesVerified"
+                    class="text-xs text-gray-700 dark:text-gray-300 pt-1.5 border-t border-gray-100 dark:border-gray-700 space-y-0.5"
+                  >
+                    <p v-if="formData.mappingReference"><span class="text-gray-500">Tax Map Ref:</span> {{ formData.mappingReference }}</p>
+                    <p v-if="formData.ocularInspectionDate"><span class="text-gray-500">Ocular Date:</span> {{ formData.ocularInspectionDate }}</p>
+                    <p v-if="formData.boundariesVerified" class="text-emerald-700 dark:text-emerald-400 font-semibold">✓ Boundaries &amp; site verified</p>
                   </div>
                 </div>
               </div>
@@ -1833,7 +2115,7 @@
                   >
                     <div class="min-w-0 flex-1">
                       <span class="font-semibold text-gray-900 dark:text-white">
-                        {{ getDocumentDisplayMeta(doc.type, formData.titleType).displayName }}
+                        {{ getDocumentDisplayMeta(doc.type, formData.titleType, { buildingCount: effectiveBuildingCount, plantsTreesCount: formData.plantsTrees.length }).displayName }}
                       </span>
                       <span
                         v-if="requiredDocsForCurrent.includes(doc.type)"
@@ -1870,6 +2152,60 @@
                     </div>
                   </div>
                 </div>
+              </div>
+
+              <!-- 6. Appraisal & Valuation Summary -->
+              <div class="p-4 rounded-xl border border-gray-200 dark:border-gray-700 space-y-3">
+                <div class="flex items-center justify-between gap-2 border-b border-gray-100 dark:border-gray-700 pb-2">
+                  <span class="font-bold text-primary-900 dark:text-white text-sm">
+                    6. Appraisal &amp; Valuation Summary
+                  </span>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 text-xs font-semibold text-primary-800 dark:text-primary-400 hover:underline"
+                    @click="jumpToStep(5)"
+                  >
+                    <PencilSquareIcon class="w-3.5 h-3.5" />
+                    <span>Edit Appraisal</span>
+                  </button>
+                </div>
+
+                <div v-if="wizardAssessment" class="space-y-3">
+                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700">
+                      <p class="text-gray-500 dark:text-gray-400">Total Market Value</p>
+                      <p class="text-base font-bold font-mono text-gray-900 dark:text-white mt-0.5">
+                        ₱{{ Number(wizardAssessment.total_market_value || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+                      </p>
+                    </div>
+                    <div class="p-3 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800">
+                      <p class="text-emerald-800 dark:text-emerald-300">Total Assessed Value</p>
+                      <p class="text-base font-bold font-mono text-emerald-900 dark:text-emerald-200 mt-0.5">
+                        ₱{{ Number(wizardAssessment.total_assessed_value || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+                      </p>
+                    </div>
+                    <div class="p-3 rounded-lg bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700">
+                      <p class="text-gray-500 dark:text-gray-400">Est. Annual RPT (Basic + SEF)</p>
+                      <p class="text-base font-bold font-mono text-primary-900 dark:text-primary-300 mt-0.5">
+                        ₱{{ Number(wizardAssessment.tax_summary?.total_annual_tax || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+                      </p>
+                    </div>
+                  </div>
+                  <p class="text-xs text-gray-600 dark:text-gray-300">
+                    Items: <strong>{{ wizardAssessment.items?.length ?? 0 }}</strong> ·
+                    Taxability: <strong>{{ wizardAssessment.taxability_status || 'Taxable' }}</strong> ·
+                    Effectivity: <strong>Q{{ wizardAssessment.effective_quarter }} {{ wizardAssessment.effective_year }}</strong>
+                  </p>
+                  <p
+                    v-if="wizardUnpricedCustomPlantsCount > 0"
+                    class="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2"
+                  >
+                    <strong>Note:</strong> {{ wizardUnpricedCustomPlantsCount }} custom ("Other") plant/tree item{{ wizardUnpricedCustomPlantsCount === 1 ? '' : 's' }} will be priced by the Municipal Assessor during review before final Tax Declaration issuance.
+                  </p>
+                </div>
+                <p v-else class="text-xs text-red-700 dark:text-red-300 font-medium">
+                  No appraisal draft saved yet. Open Step 6 (Appraisal &amp; Valuation) and save the computation before submitting.
+                </p>
               </div>
 
               <!-- Returned Resubmission Note -->
@@ -1939,7 +2275,7 @@
                 @click="openSubmitConfirm"
               >
                 <CheckCircleIcon class="w-4 h-4" />
-                <span>{{ editingStatus === 'Returned' ? 'Resubmit Registration' : 'Submit Registration' }}</span>
+                <span>{{ editingStatus === 'Returned' ? 'Resubmit Complete Packet' : 'Submit Complete Packet to Assessor' }}</span>
               </button>
             </div>
           </div>
@@ -1956,15 +2292,33 @@
         :title-type="formData.titleType"
         :property-kind="formData.propertyKind"
         :has-plants-trees="formData.plantsTrees.length > 0"
+        :building-count="formData.propertyKind === 'Land with Improvements' ? Math.max(1, formData.buildings.length) : 0"
+        :plants-trees-count="formData.plantsTrees.length"
         :tax-exempt="formData.taxExempt"
         :is-owner-declarant="formData.isOwnerDeclarant"
         :checklist-version="editingChecklistVersion"
+        :allow-ocr="true"
+        :allow-modify-verified="['Draft', 'Pending_Intake', 'Returned'].includes(editingStatus || 'Draft')"
         :initial-focus-type="drawerFocusDocType"
         :on-ensure-draft="ensureDraftForDrawer"
         @close="closeDocumentDrawer"
+        @scan-document="handleScanUploadedDocument"
       />
 
-      <!-- Quick Document Preview (from Step 5 or Step 6 summaries) -->
+      <!-- Client-Side OCR Document Scanner Modal -->
+      <OcrScanModal
+        :open="ocrModalOpen"
+        mode="clerk"
+        :current-values="ocrCurrentValues"
+        :owner-locked="ownerLocked"
+        :available-slots="ocrAvailableSlots"
+        :initial-file="ocrInitialFile"
+        :already-attached="ocrAlreadyAttached"
+        @close="closeOcrModal"
+        @apply="handleApplyOcr"
+      />
+
+      <!-- Quick Document Preview (from Step 5 or Step 7 summaries) -->
       <DocumentPreviewModal
         :open="!!quickPreviewDoc"
         :document="quickPreviewDoc"
@@ -1972,14 +2326,28 @@
       />
 
       <ConfirmDialog
+        :open="!!flagDocTarget"
+        title="Flag Document for Replacement"
+        :message="`Flag ${flagDocTarget?.type || 'this document'} (${flagDocTarget?.fileName || ''}) with a specific reason so a clear, valid replacement can be uploaded.`"
+        confirm-label="Flag Document"
+        confirm-variant="warning"
+        :loading="!!verifyingDocType"
+        require-reason
+        reason-label="Reason for Flagging Document"
+        reason-placeholder="e.g. Scan is blurred/cut off, title number is unreadable, or signature is missing..."
+        @confirm="confirmFlagDoc"
+        @cancel="flagDocTarget = null"
+      />
+
+      <ConfirmDialog
         :open="showSubmitConfirm"
-        :title="editingStatus === 'Returned' ? 'Confirm Resubmission?' : 'Confirm Registration Submission?'"
+        :title="editingStatus === 'Returned' ? 'Confirm Complete Packet Resubmission?' : 'Submit Complete Registration & Appraisal Packet?'"
         :message="
           editingStatus === 'Returned'
-            ? 'This will forward the corrected registration back to the Municipal Assessor for review.'
-            : 'Once submitted, the Municipal Assessor will be notified to verify documents and review this registration.'
+            ? 'This will forward the corrected property record, verified documents, and updated appraisal back to the Municipal Assessor for review and Tax Declaration issuance.'
+            : 'This will submit the property registration, assigned BLGF PIN, Clerk-verified documents, and computed appraisal together to the Municipal Assessor for final approval and Tax Declaration issuance.'
         "
-        :confirm-label="editingStatus === 'Returned' ? 'Resubmit Now' : 'Submit for Review'"
+        :confirm-label="editingStatus === 'Returned' ? 'Resubmit Complete Packet' : 'Submit to Assessor'"
         :loading="submitting"
         @confirm="submitRegistration"
         @cancel="showSubmitConfirm = false"
@@ -2014,9 +2382,11 @@ import {
   MapPinIcon,
   PencilSquareIcon,
   ShieldCheckIcon,
+  SparklesIcon,
 } from '@heroicons/vue/24/outline'
 import FormInput from '@/components/forms/FormInput.vue'
 import FormSelect from '@/components/forms/FormSelect.vue'
+import AssessmentPanel from '@/components/assessment/AssessmentPanel.vue'
 import LandPhotosGallery from '@/components/assessment/LandPhotosGallery.vue'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import ConfirmDialog from '@/components/clerk/ConfirmDialog.vue'
@@ -2024,11 +2394,28 @@ import ReceivingSlipModal from '@/components/registration/ReceivingSlipModal.vue
 import DocumentSummaryBar from '@/components/registration/DocumentSummaryBar.vue'
 import DocumentManagementDrawer from '@/components/registration/DocumentManagementDrawer.vue'
 import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
+import OcrScanModal, {
+  type OcrApplyPayload,
+  type OcrAttachSlotOption,
+} from '@/components/registration/OcrScanModal.vue'
+import {
+  fetchDocumentRawBlob,
+  uploadDocumentApi,
+  verifyAllDocumentsApi,
+  verifyDocumentApi,
+} from '@/services/documentsApi'
+import {
+  fetchAssessmentApi,
+  syncAssessmentFromRegistrationApi,
+  type Assessment,
+} from '@/services/assessmentsApi'
 import {
   computeDocumentSummary,
   createEmptyDocuments,
   formatFileSize,
+  groupDocumentsByBaseType,
   isDocumentViewable,
+  mergeDocumentsFromServer,
   missingRequiredDocuments,
   rejectedDocumentsList,
 } from '@/utils/documents'
@@ -2036,6 +2423,8 @@ import {
   DECLARANT_CAPACITIES,
   OWNER_TYPES,
   TITLE_TYPES,
+  baseDocumentType,
+  documentSlotIndex,
   formatAreaDisplay,
   formatDocumentStatusLabel,
   getDocumentDisplayMeta,
@@ -2048,6 +2437,7 @@ import {
   todayIsoDate,
 } from '@/constants/documents'
 import type {
+  BuildingDeclaration,
   DuplicateCheckResult,
   PlantTreeDeclaration,
   PropertyApplication,
@@ -2104,6 +2494,213 @@ const closeDocumentDrawer = () => {
   drawerFocusDocType.value = null
 }
 
+// OCR Scanner Modal state
+const ocrModalOpen = ref(false)
+const ocrInitialFile = ref<File | null>(null)
+const ocrAlreadyAttached = ref(false)
+
+const openOcrModal = (file: File | null = null, alreadyAttached = false) => {
+  ocrInitialFile.value = file
+  ocrAlreadyAttached.value = alreadyAttached
+  ocrModalOpen.value = true
+}
+
+const closeOcrModal = () => {
+  ocrModalOpen.value = false
+  ocrInitialFile.value = null
+  ocrAlreadyAttached.value = false
+}
+
+const ocrCurrentValues = computed<Record<string, string | number | boolean>>(() => ({
+  ownerType: formData.value.ownerType,
+  corporateName: formData.value.corporateName,
+  lastName: formData.value.lastName,
+  firstName: formData.value.firstName,
+  middleName: formData.value.middleName,
+  suffix: formData.value.suffix,
+  tin: formData.value.tin,
+  contact: formData.value.contact,
+  email: formData.value.email,
+  address: formData.value.address,
+  barangay: formData.value.barangay,
+  street: formData.value.street,
+  sitioPurok: formData.value.sitioPurok,
+  pin: formData.value.pin,
+  arpNumber: formData.value.arpNumber,
+  titleType: formData.value.titleType,
+  titleNumber: formData.value.titleNumber,
+  titleDate: formData.value.titleDate,
+  surveyNumber: formData.value.surveyNumber,
+  cadastralLotNo: formData.value.cadastralLotNo,
+  blockNo: formData.value.blockNo,
+  propertyKind: formData.value.propertyKind,
+  landClassification: formData.value.landClassification,
+  actualUse: formData.value.actualUse,
+  totalArea: formData.value.totalArea,
+  areaUnit: formData.value.areaUnit,
+  northBoundary: formData.value.northBoundary,
+  southBoundary: formData.value.southBoundary,
+  eastBoundary: formData.value.eastBoundary,
+  westBoundary: formData.value.westBoundary,
+  buildingClassification: formData.value.buildings[0]?.classification ?? '',
+  buildingActualUse: formData.value.buildings[0]?.actualUse ?? '',
+  buildingType: formData.value.buildings[0]?.structuralType ?? '',
+  floors: formData.value.buildings[0]?.floors ?? '',
+  buildingArea: formData.value.buildings[0]?.buildingArea ?? '',
+  yearBuilt: formData.value.buildings[0]?.yearBuilt ?? '',
+}))
+
+const ocrAvailableSlots = computed<OcrAttachSlotOption[]>(() =>
+  docSummary.value.visibleDocs
+    .filter(
+      (d) =>
+        d.uploadStatus !== 'Verified' ||
+        ['Draft', 'Pending_Intake', 'Returned'].includes(editingStatus.value || 'Draft'),
+    )
+    .map((d) => ({
+      type: d.type,
+      label: getDocumentDisplayMeta(d.type, formData.value.titleType).displayName,
+      required: requiredDocsForCurrent.value.includes(d.type),
+    })),
+)
+
+const handleScanUploadedDocument = async (doc: PropertyDocument) => {
+  if (!doc.downloadUrl) {
+    toast.error('Cannot load this uploaded document for OCR.')
+    return
+  }
+  try {
+    const blob = await fetchDocumentRawBlob(doc.downloadUrl)
+    const file = new File([blob], doc.fileName || `${doc.type}.png`, {
+      type: blob.type || doc.mimeType || 'application/octet-stream',
+    })
+    closeDocumentDrawer()
+    openOcrModal(file, true)
+  } catch (e) {
+    toast.error(parseApiError(e).message || 'Could not load document for OCR scanning.')
+  }
+}
+
+const handleApplyOcr = async (payload: OcrApplyPayload) => {
+  const v = payload.values
+  let appliedCount = 0
+
+  const setIfPresent = <K extends keyof typeof formData.value>(
+    key: K,
+    val: string | undefined,
+  ) => {
+    if (val === undefined) return
+    ;(formData.value as Record<string, unknown>)[key as string] = val
+    appliedCount++
+  }
+
+  if (!ownerLocked.value) {
+    if (v.ownerType) setIfPresent('ownerType', v.ownerType)
+    if (v.corporateName) setIfPresent('corporateName', v.corporateName)
+    if (v.lastName) setIfPresent('lastName', v.lastName)
+    if (v.firstName) setIfPresent('firstName', v.firstName)
+    if (v.middleName) setIfPresent('middleName', v.middleName)
+    if (v.suffix) setIfPresent('suffix', v.suffix)
+    if (v.tin) setIfPresent('tin', v.tin)
+    if (v.contact) setIfPresent('contact', v.contact)
+    if (v.email) setIfPresent('email', v.email)
+    if (v.address) setIfPresent('address', v.address)
+  }
+
+  setIfPresent('barangay', v.barangay)
+  setIfPresent('street', v.street)
+  setIfPresent('sitioPurok', v.sitioPurok)
+  setIfPresent('pin', v.pin)
+  setIfPresent('arpNumber', v.arpNumber)
+  setIfPresent('titleType', v.titleType)
+  setIfPresent('titleNumber', v.titleNumber)
+  setIfPresent('titleDate', v.titleDate)
+  setIfPresent('surveyNumber', v.surveyNumber)
+  setIfPresent('cadastralLotNo', v.cadastralLotNo)
+  setIfPresent('blockNo', v.blockNo)
+  setIfPresent('landClassification', v.landClassification)
+  setIfPresent('actualUse', v.actualUse)
+  setIfPresent('totalArea', v.totalArea)
+  setIfPresent('areaUnit', v.areaUnit)
+  setIfPresent('northBoundary', v.northBoundary)
+  setIfPresent('southBoundary', v.southBoundary)
+  setIfPresent('eastBoundary', v.eastBoundary)
+  setIfPresent('westBoundary', v.westBoundary)
+
+  const hasBuildingValues = Boolean(
+    v.propertyKind === 'Land with Improvements' ||
+      v.buildingClassification ||
+      v.buildingActualUse ||
+      v.buildingType ||
+      v.floors ||
+      v.buildingArea ||
+      v.yearBuilt,
+  )
+  if (hasBuildingValues && formData.value.propertyKind !== 'Land with Improvements') {
+    formData.value.propertyKind = 'Land with Improvements'
+    if (v.propertyKind) appliedCount++
+  } else if (v.propertyKind) {
+    setIfPresent('propertyKind', v.propertyKind)
+  }
+  if (hasBuildingValues) {
+    if (formData.value.buildings.length === 0) {
+      formData.value.buildings.push(createDefaultBuilding())
+    }
+    const primary = formData.value.buildings[0]
+    if (v.buildingClassification !== undefined) {
+      primary.classification = v.buildingClassification
+      appliedCount++
+    }
+    if (v.buildingActualUse !== undefined) {
+      primary.actualUse = v.buildingActualUse
+      appliedCount++
+    }
+    if (v.buildingType) {
+      primary.structuralType = normalizeStructuralTypeOption(v.buildingType)
+      appliedCount++
+    }
+    if (v.floors !== undefined) {
+      primary.floors = v.floors
+      appliedCount++
+    }
+    if (v.buildingArea !== undefined) {
+      primary.buildingArea = v.buildingArea
+      appliedCount++
+    }
+    if (v.yearBuilt !== undefined) {
+      primary.yearBuilt = v.yearBuilt
+      appliedCount++
+    }
+  }
+
+  let attachedLabel = ''
+  if (payload.attachFile && payload.attachSlotType) {
+    try {
+      const appId = await ensureDraftForDrawer()
+      if (appId) {
+        const uploaded = await uploadDocumentApi(appId, payload.attachSlotType, payload.attachFile)
+        const idx = documents.value.findIndex((d) => d.type === payload.attachSlotType)
+        if (idx >= 0) {
+          documents.value[idx] = { ...documents.value[idx], ...uploaded, previewUrl: undefined }
+        } else {
+          documents.value.push({ ...uploaded, previewUrl: undefined })
+        }
+        attachedLabel = getDocumentDisplayMeta(payload.attachSlotType, formData.value.titleType).displayName
+      }
+    } catch (e) {
+      toast.error(parseApiError(e).message || 'Fields applied, but attaching the scanned file failed.')
+    }
+  }
+
+  if (appliedCount > 0 && attachedLabel) {
+    toast.success(`Applied ${appliedCount} OCR field${appliedCount === 1 ? '' : 's'} and attached file to ${attachedLabel}.`)
+  } else if (appliedCount > 0) {
+    toast.success(`Applied ${appliedCount} OCR-extracted field${appliedCount === 1 ? '' : 's'}. Review each step before submitting.`)
+  } else if (attachedLabel) {
+    toast.success(`Attached scanned document to ${attachedLabel}.`)
+  }
+}
+
 const busy = computed(() => savingDraft.value || advancingStep.value || submitting.value)
 const isEditMode = computed(() => !!editingId.value)
 const editingRef = computed(() => {
@@ -2117,11 +2714,22 @@ const maxReachedStep = ref(0)
 const stepConfigs = [
   { key: 'owner', title: 'Owner & Declarant Information', shortTitle: 'Owner & Declarant', description: 'Identity & filing capacity' },
   { key: 'location', title: 'Location Information', shortTitle: 'Location', description: 'Street, sitio & barangay' },
-  { key: 'property', title: 'Property & Legal Identification', shortTitle: 'Property & Legal', description: 'Identifiers, title & kind' },
-  { key: 'technical', title: 'Technical & Property Details', shortTitle: 'Technical Details', description: 'Boundaries & structures' },
-  { key: 'documents', title: 'Documents & Site Photos', shortTitle: 'Documents', description: 'Checklist & uploads' },
-  { key: 'review', title: 'Review & Submit', shortTitle: 'Review & Submit', description: 'Verify & submit' },
+  { key: 'property', title: 'Property, Legal & PIN', shortTitle: 'Property & PIN', description: 'BLGF PIN, title & kind' },
+  { key: 'technical', title: 'Technical, Mapping & Ocular', shortTitle: 'Technical & Ocular', description: 'Boundaries, map & site' },
+  { key: 'documents', title: 'Documents & Verification', shortTitle: 'Documents', description: 'Upload & Clerk verify' },
+  { key: 'appraisal', title: 'Appraisal & Valuation', shortTitle: 'Appraisal', description: 'SMV, items & tax est.' },
+  { key: 'review', title: 'Review & Submit Packet', shortTitle: 'Review & Submit', description: 'Verify packet & submit' },
 ] as const
+
+// Clerk Document Verification state (Step 5)
+const verifyingAllDocs = ref(false)
+const verifyingDocType = ref<string | null>(null)
+const flagDocTarget = ref<PropertyDocument | null>(null)
+
+// Embedded Appraisal & Valuation state (Step 6)
+const wizardAssessment = ref<Assessment | null>(null)
+const syncingWizardAssessment = ref(false)
+const assessmentPanelKey = ref(0)
 
 const todayIso = todayIsoDate()
 const currentYear = new Date().getFullYear()
@@ -2214,16 +2822,16 @@ const formData = ref({
   southBoundary: '',
   eastBoundary: '',
   westBoundary: '',
-  buildingClassification: '',
-  buildingActualUse: '',
-  buildingType: '',
-  floors: '',
-  buildingArea: '',
-  yearBuilt: '',
+  mappingReference: '',
+  ocularInspectionDate: '',
+  boundariesVerified: false,
+  technicalVerificationNotes: '',
+  buildings: [] as BuildingDeclaration[],
   plantsTrees: [] as PlantTreeDeclaration[],
 })
 
 const pinFormatValid = computed(() => isValidPinFormat(formData.value.pin))
+const pinAssignedValid = computed(() => !!formData.value.pin.trim() && pinFormatValid.value)
 const tinFormatValid = computed(() => isValidTinFormat(formData.value.tin))
 const contactFormatValid = computed(() => isValidPhilippineContact(formData.value.contact))
 const declarantContactFormatValid = computed(() =>
@@ -2263,11 +2871,19 @@ const linkedParcelLabel = computed(() => {
   return parts.length > 0 ? parts.join(' · ') : 'Current land parcel under registration'
 })
 
+const effectiveBuildingCount = computed(() =>
+  formData.value.propertyKind === 'Land with Improvements'
+    ? Math.max(1, formData.value.buildings.length)
+    : 0,
+)
+
 const docSummary = computed(() =>
   computeDocumentSummary(documents.value, {
     titleType: formData.value.titleType,
     propertyKind: formData.value.propertyKind,
     hasPlantsTrees: formData.value.plantsTrees.length > 0,
+    buildingCount: effectiveBuildingCount.value,
+    plantsTreesCount: formData.value.plantsTrees.length,
     taxExempt: formData.value.taxExempt,
     isOwnerDeclarant: formData.value.isOwnerDeclarant,
     checklistVersion: editingChecklistVersion.value,
@@ -2281,16 +2897,27 @@ const requiredDocsForCurrent = computed(() =>
     formData.value.isOwnerDeclarant,
     editingChecklistVersion.value,
     formData.value.propertyKind,
+    effectiveBuildingCount.value,
   ),
 )
 
+const requiredBaseTypes = computed(() => new Set(requiredDocsForCurrent.value.map(baseDocumentType)))
+
 const requiredDocItems = computed(() =>
-  docSummary.value.visibleDocs.filter((d) => requiredDocsForCurrent.value.includes(d.type)),
+  docSummary.value.visibleDocs.filter(
+    (d) => requiredDocsForCurrent.value.includes(d.type) || requiredBaseTypes.value.has(baseDocumentType(d.type)),
+  ),
+)
+
+const groupedRequiredDocItems = computed(() =>
+  groupDocumentsByBaseType(requiredDocItems.value, requiredDocsForCurrent.value),
 )
 
 const conditionalDocCount = computed(
   () =>
-    docSummary.value.visibleDocs.filter((d) => !requiredDocsForCurrent.value.includes(d.type)).length,
+    docSummary.value.visibleDocs.filter(
+      (d) => !requiredDocsForCurrent.value.includes(d.type) && !requiredBaseTypes.value.has(baseDocumentType(d.type)),
+    ).length,
 )
 
 const uploadedOptionalDocCount = computed(
@@ -2298,6 +2925,7 @@ const uploadedOptionalDocCount = computed(
     docSummary.value.visibleDocs.filter(
       (d) =>
         !requiredDocsForCurrent.value.includes(d.type) &&
+        !requiredBaseTypes.value.has(baseDocumentType(d.type)) &&
         (d.uploadStatus === 'Uploaded' || d.uploadStatus === 'Verified'),
     ).length,
 )
@@ -2316,10 +2944,161 @@ const missingRequiredDocs = computed(() =>
     formData.value.isOwnerDeclarant,
     editingChecklistVersion.value,
     formData.value.propertyKind,
+    effectiveBuildingCount.value,
   ),
 )
 
 const rejectedDocs = computed(() => rejectedDocumentsList(documents.value))
+
+const unverifiedUploadedDocs = computed(() =>
+  docSummary.value.visibleDocs.filter((d) => !!d.fileName && d.uploadStatus === 'Uploaded'),
+)
+
+const unverifiedRequiredDocs = computed(() =>
+  requiredDocsForCurrent.value.filter((reqType) => {
+    const doc = documents.value.find((d) => d.type === reqType)
+    return !!doc && !!doc.fileName && doc.uploadStatus === 'Uploaded'
+  }),
+)
+
+const wizardAssessmentError = computed<string | null>(() => {
+  const a = wizardAssessment.value
+  if (!a) return 'Save the Appraisal & Valuation computation on Step 6 before submitting.'
+  if (!Array.isArray(a.items) || a.items.length === 0) {
+    return 'At least one valuation item (Land) is required in the appraisal.'
+  }
+  for (const item of a.items) {
+    if (item.item_type === 'Land' && Number(item.area_sqm) <= 0) {
+      return 'Land parcel area must be greater than zero in the appraisal.'
+    }
+    if (item.item_type === 'Building') {
+      const details = item.details || {}
+      const storeys = Number(details.number_of_storeys ?? 0)
+      const yr = Number(details.year_built ?? 0)
+      const dep = Number(details.depreciation_pct ?? 0)
+      if (
+        !details.structural_type ||
+        Number(item.area_sqm) <= 0 ||
+        Number(item.unit_value) <= 0 ||
+        storeys < 1 ||
+        yr < 1800 ||
+        yr > currentYear ||
+        dep < 0 ||
+        dep > 80
+      ) {
+        return 'Complete each Building item (structural type, area, unit value, storeys, year built, depreciation) on Step 6.'
+      }
+    }
+    if (
+      item.item_type === 'Plants/Trees' &&
+      String(item.details?.plant_kind || '').toLowerCase() === 'other' &&
+      !String(item.details?.custom_plant_kind || '').trim()
+    ) {
+      return 'Enter the custom plant/tree species name on Step 6 before submitting.'
+    }
+  }
+  return null
+})
+
+const wizardAssessmentValid = computed(() => !wizardAssessmentError.value)
+
+const wizardUnpricedCustomPlantsCount = computed(() =>
+  (wizardAssessment.value?.items ?? []).filter(
+    (item) =>
+      item.item_type === 'Plants/Trees' &&
+      String(item.details?.plant_kind || '').toLowerCase() === 'other' &&
+      Number(item.unit_value) <= 0,
+  ).length,
+)
+
+const refreshWizardAssessment = async () => {
+  if (!editingId.value) {
+    wizardAssessment.value = null
+    return
+  }
+  try {
+    wizardAssessment.value = await fetchAssessmentApi(editingId.value)
+  } catch {
+    wizardAssessment.value = null
+  }
+}
+
+const ensureWizardAssessment = async (forceSync = false) => {
+  if (!editingId.value) return
+  syncingWizardAssessment.value = true
+  try {
+    wizardAssessment.value = await syncAssessmentFromRegistrationApi(editingId.value, forceSync)
+    assessmentPanelKey.value++
+    if (forceSync) {
+      toast.success('Appraisal items synchronized from updated Property Details.')
+    }
+  } catch (e) {
+    toast.error(parseApiError(e).message || 'Unable to sync appraisal from property details.')
+  } finally {
+    syncingWizardAssessment.value = false
+  }
+}
+
+const handleForceSyncAssessment = async () => {
+  const ok = await ensureDraftApplication()
+  if (!ok) return
+  await ensureWizardAssessment(true)
+}
+
+const handleVerifyGroupDocs = async (groupDocs: PropertyDocument[]) => {
+  if (!editingId.value) return
+  const targets = groupDocs.filter((d) => d.fileName && d.uploadStatus === 'Uploaded')
+  if (targets.length === 0) return
+  verifyingDocType.value = targets[0].type
+  try {
+    for (const doc of targets) {
+      const updated = await verifyDocumentApi(editingId.value, doc.type, 'Verified')
+      const idx = documents.value.findIndex((d) => d.type === doc.type)
+      if (idx >= 0) documents.value[idx] = { ...documents.value[idx], ...updated, previewUrl: undefined }
+    }
+    toast.success(`Verified ${targets.length} document${targets.length === 1 ? '' : 's'}.`)
+  } catch (e) {
+    toast.error(parseApiError(e).message, 'Verification Failed')
+  } finally {
+    verifyingDocType.value = null
+  }
+}
+
+const handleVerifyAllDocs = async () => {
+  if (!editingId.value) return
+  verifyingAllDocs.value = true
+  try {
+    const res = await verifyAllDocumentsApi(editingId.value)
+    if (Array.isArray(res.documents) && res.documents.length > 0) {
+      documents.value = mergeDocumentsFromServer(res.documents)
+    } else {
+      const refreshed = await propertyStore.fetchRegistrationById(editingId.value)
+      syncDocumentsFromApp(refreshed)
+    }
+    toast.success(`Verified ${res.verifiedCount} uploaded document${res.verifiedCount === 1 ? '' : 's'}.`)
+  } catch (e) {
+    toast.error(parseApiError(e).message, 'Batch Verification Failed')
+  } finally {
+    verifyingAllDocs.value = false
+  }
+}
+
+const confirmFlagDoc = async (reason: string) => {
+  if (!editingId.value || !flagDocTarget.value) return
+  const doc = flagDocTarget.value
+  verifyingDocType.value = doc.type
+  try {
+    const updated = await verifyDocumentApi(editingId.value, doc.type, 'Rejected', reason)
+    const idx = documents.value.findIndex((d) => d.type === doc.type)
+    if (idx >= 0) documents.value[idx] = { ...documents.value[idx], ...updated, previewUrl: undefined }
+    flagDocTarget.value = null
+    toast.success(`${doc.type} flagged for replacement.`)
+  } catch (e) {
+    toast.error(parseApiError(e).message, 'Unable to Flag Document')
+  } finally {
+    verifyingDocType.value = null
+  }
+}
 
 const locationComplete = computed(
   () =>
@@ -2357,26 +3136,53 @@ const registrationActualUseOptions = computed(() => {
     : actualUseOptions
 })
 
-const buildingClassificationOptions = computed(() => {
-  const current = formData.value.buildingClassification
+const createDefaultBuilding = (): BuildingDeclaration => {
+  const defaultClass = formData.value.landClassification || ''
+  const defaultUse =
+    formData.value.actualUse ||
+    (defaultClass && actualUseOptions.includes(defaultClass) ? defaultClass : '')
+  return {
+    classification: defaultClass,
+    actualUse: defaultUse,
+    structuralType: '',
+    floors: '',
+    buildingArea: '',
+    yearBuilt: '',
+  }
+}
+
+const addBuildingItem = () => {
+  if (formData.value.propertyKind !== 'Land with Improvements') {
+    formData.value.propertyKind = 'Land with Improvements'
+  }
+  formData.value.buildings.push(createDefaultBuilding())
+}
+
+const removeBuildingItem = (index: number) => {
+  if (formData.value.buildings.length <= 1) return
+  formData.value.buildings.splice(index, 1)
+}
+
+const buildingClassificationOptionsFor = (bldg: BuildingDeclaration) => {
+  const current = bldg.classification
   return current && !landClassifications.includes(current)
     ? [...landClassifications, current]
     : landClassifications
-})
+}
 
-const buildingActualUseOptions = computed(() => {
-  const current = formData.value.buildingActualUse
+const buildingActualUseOptionsFor = (bldg: BuildingDeclaration) => {
+  const current = bldg.actualUse
   return current && !actualUseOptions.includes(current)
     ? [...actualUseOptions, current]
     : actualUseOptions
-})
+}
 
-const buildingStructuralTypeOptions = computed(() => {
-  const current = formData.value.buildingType
+const buildingStructuralTypeOptionsFor = (bldg: BuildingDeclaration) => {
+  const current = bldg.structuralType
   return current && !buildingStructuralTypes.includes(current)
     ? [...buildingStructuralTypes, current]
     : buildingStructuralTypes
-})
+}
 
 const normalizeStructuralTypeOption = (raw?: string | null): string => {
   const trimmed = (raw || '').trim()
@@ -2392,24 +3198,33 @@ const normalizeStructuralTypeOption = (raw?: string | null): string => {
   return trimmed
 }
 
-const yearBuiltError = computed(() => {
-  if (formData.value.yearBuilt === '') return undefined
-  const yr = Number(formData.value.yearBuilt)
+const buildingYearBuiltError = (bldg: BuildingDeclaration) => {
+  if (bldg.yearBuilt === '' || bldg.yearBuilt === null || bldg.yearBuilt === undefined) return undefined
+  const yr = Number(bldg.yearBuilt)
   if (!Number.isInteger(yr) || yr < 1800 || yr > currentYear) {
     return `Year Built must be a valid year between 1800 and ${currentYear}.`
   }
   return undefined
-})
+}
 
-const buildingAgeYears = computed(() => {
-  const yr = Number(formData.value.yearBuilt)
+const buildingAgeYearsFor = (bldg: BuildingDeclaration) => {
+  const yr = Number(bldg.yearBuilt)
   if (!yr || !Number.isInteger(yr) || yr < 1800 || yr > currentYear) return 0
   return Math.max(0, currentYear - yr)
-})
+}
 
-const buildingAgeHint = computed(
-  () => `Age: ${buildingAgeYears.value} year${buildingAgeYears.value === 1 ? '' : 's'}`,
-)
+const buildingAgeHintFor = (bldg: BuildingDeclaration) => {
+  const age = buildingAgeYearsFor(bldg)
+  return `Age: ${age} year${age === 1 ? '' : 's'}`
+}
+
+const buildingSummaryLabel = (bldg: BuildingDeclaration) => {
+  const parts: string[] = []
+  if (bldg.structuralType) parts.push(bldg.structuralType.replace(/^Type [IVX]+ - /, ''))
+  if (bldg.buildingArea) parts.push(`${bldg.buildingArea} sq.m`)
+  if (bldg.floors) parts.push(`${bldg.floors} storey${Number(bldg.floors) === 1 ? '' : 's'}`)
+  return parts.length > 0 ? parts.join(' · ') : 'New building / improvement'
+}
 
 const plantSpeciesSelectOptions = [...plantSpeciesOptions, 'Other']
 
@@ -2594,25 +3409,10 @@ watch(
   () => formData.value.propertyKind,
   (kind) => {
     if (kind === 'Land') {
-      formData.value.buildingClassification = ''
-      formData.value.buildingActualUse = ''
-      formData.value.buildingType = ''
-      formData.value.floors = ''
-      formData.value.buildingArea = ''
-      formData.value.yearBuilt = ''
+      formData.value.buildings = []
     } else if (kind === 'Land with Improvements') {
-      if (!formData.value.buildingClassification && formData.value.landClassification) {
-        formData.value.buildingClassification = formData.value.landClassification
-      }
-      if (!formData.value.buildingActualUse) {
-        if (formData.value.actualUse) {
-          formData.value.buildingActualUse = formData.value.actualUse
-        } else if (
-          formData.value.landClassification &&
-          actualUseOptions.includes(formData.value.landClassification)
-        ) {
-          formData.value.buildingActualUse = formData.value.landClassification
-        }
+      if (formData.value.buildings.length === 0) {
+        formData.value.buildings.push(createDefaultBuilding())
       }
     }
   },
@@ -2628,112 +3428,119 @@ watch(
   },
 )
 
-const buildPayload = () => ({
-  taxpayerId: ownerLocked.value ? (linkedTaxpayer.value?.id || null) : null,
-  taxpayerName: ownerSummaryName.value,
-  propertyType: formData.value.landClassification || 'Residential',
-  barangay: formData.value.barangay || null,
-  taxExempt: formData.value.taxExempt,
-  exemptionNotes: formData.value.taxExempt ? formData.value.exemptionNotes.trim() : '',
-  isOwnerDeclarant: isNonIndividualOwner.value ? false : formData.value.isOwnerDeclarant,
-  declarantCapacity:
-    !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
-      ? 'Owner'
-      : formData.value.declarantCapacity,
-  declarantName:
-    !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
-      ? null
-      : formData.value.declarantName.trim() || null,
-  declarantAddress:
-    !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
-      ? null
-      : formData.value.declarantAddress.trim() || null,
-  declarantContact:
-    !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
-      ? null
-      : formData.value.declarantContact.trim() || null,
-  representativeName:
-    !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
-      ? null
-      : formData.value.declarantName.trim() || null,
-  representativeContact:
-    !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
-      ? null
-      : formData.value.declarantContact.trim() || null,
-  priorRecordSearchConfirmed: formData.value.priorRecordSearchConfirmed,
-  taxpayer: {
-    ownerType: formData.value.ownerType,
-    corporateName: isNonIndividualOwner.value ? formData.value.corporateName.trim() || null : null,
-    lastName: isNonIndividualOwner.value ? '' : formData.value.lastName.trim(),
-    firstName: isNonIndividualOwner.value ? '' : formData.value.firstName.trim(),
-    middleName: isNonIndividualOwner.value ? null : formData.value.middleName.trim() || null,
-    suffix: isNonIndividualOwner.value ? null : formData.value.suffix.trim() || null,
-    tin: formData.value.tin.trim() || null,
-    address: formData.value.address.trim(),
-    contact: formData.value.contact.trim(),
-    email: formData.value.email.trim() || null,
-  },
-  property: {
-    pin: formData.value.pin.trim() || null,
-    arpNumber: formData.value.arpNumber.trim() || null,
-    titleType: formData.value.titleType || null,
-    titleNumber: formData.value.titleType === 'Untitled' ? null : formData.value.titleNumber.trim() || null,
-    titleDate: formData.value.titleType === 'Untitled' ? null : formData.value.titleDate || null,
-    propertyKind: formData.value.propertyKind || 'Land',
-    landClassification: formData.value.landClassification || null,
-    actualUse: formData.value.actualUse || null,
-    totalArea: formData.value.totalArea === '' ? 0 : Number(formData.value.totalArea),
-    areaUnit: formData.value.areaUnit,
-    surveyNumber: formData.value.surveyNumber.trim() || null,
-    cadastralLotNo: formData.value.cadastralLotNo.trim() || null,
-    blockNo: formData.value.blockNo.trim() || null,
-  },
-  location: {
-    street: formData.value.street.trim() || null,
-    sitioPurok: formData.value.sitioPurok.trim() || null,
+const buildPayload = () => {
+  const normalizedBuildings =
+    formData.value.propertyKind === 'Land with Improvements'
+      ? formData.value.buildings.map((b) => ({
+          classification: b.classification.trim() || null,
+          actualUse: b.actualUse.trim() || null,
+          structuralType: b.structuralType.trim() || null,
+          floors: b.floors !== '' && b.floors !== null ? Number(b.floors) : null,
+          buildingArea: b.buildingArea !== '' && b.buildingArea !== null ? Number(b.buildingArea) : null,
+          yearBuilt: b.yearBuilt !== '' && b.yearBuilt !== null ? Number(b.yearBuilt) : null,
+        }))
+      : []
+  const primaryBuilding = normalizedBuildings[0] ?? null
+
+  return {
+    taxpayerId: ownerLocked.value ? (linkedTaxpayer.value?.id || null) : null,
+    taxpayerName: ownerSummaryName.value,
+    propertyType: formData.value.landClassification || 'Residential',
     barangay: formData.value.barangay || null,
-    municipality: formData.value.municipality,
-    province: formData.value.province,
-    zip: formData.value.zip,
-  },
-  technical: {
-    northBoundary: formData.value.northBoundary.trim() || null,
-    southBoundary: formData.value.southBoundary.trim() || null,
-    eastBoundary: formData.value.eastBoundary.trim() || null,
-    westBoundary: formData.value.westBoundary.trim() || null,
-    buildingClassification:
-      formData.value.propertyKind === 'Land with Improvements'
-        ? formData.value.buildingClassification.trim() || null
-        : null,
-    buildingActualUse:
-      formData.value.propertyKind === 'Land with Improvements'
-        ? formData.value.buildingActualUse.trim() || null
-        : null,
-    buildingType:
-      formData.value.propertyKind === 'Land with Improvements'
-        ? formData.value.buildingType.trim() || null
-        : null,
-    floors:
-      formData.value.propertyKind === 'Land with Improvements' && formData.value.floors !== ''
-        ? String(formData.value.floors)
-        : null,
-    buildingArea:
-      formData.value.propertyKind === 'Land with Improvements' && formData.value.buildingArea !== ''
-        ? String(formData.value.buildingArea)
-        : null,
-    yearBuilt:
-      formData.value.propertyKind === 'Land with Improvements' && formData.value.yearBuilt !== ''
-        ? Number(formData.value.yearBuilt)
-        : null,
-    plantsTrees: formData.value.plantsTrees.map((p) => ({
-      plantKind: p.plantKind,
-      customPlantKind: p.plantKind === 'Other' ? (p.customPlantKind || '').trim() || null : null,
-      ageBracket: p.ageBracket,
-      bearingStatus: p.bearingStatus,
-      quantity: Number(p.quantity) || 1,
-    })),
-  },
-})
+    taxExempt: formData.value.taxExempt,
+    exemptionNotes: formData.value.taxExempt ? formData.value.exemptionNotes.trim() : '',
+    isOwnerDeclarant: isNonIndividualOwner.value ? false : formData.value.isOwnerDeclarant,
+    declarantCapacity:
+      !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
+        ? 'Owner'
+        : formData.value.declarantCapacity,
+    declarantName:
+      !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
+        ? null
+        : formData.value.declarantName.trim() || null,
+    declarantAddress:
+      !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
+        ? null
+        : formData.value.declarantAddress.trim() || null,
+    declarantContact:
+      !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
+        ? null
+        : formData.value.declarantContact.trim() || null,
+    representativeName:
+      !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
+        ? null
+        : formData.value.declarantName.trim() || null,
+    representativeContact:
+      !isNonIndividualOwner.value && formData.value.isOwnerDeclarant
+        ? null
+        : formData.value.declarantContact.trim() || null,
+    priorRecordSearchConfirmed: formData.value.priorRecordSearchConfirmed,
+    taxpayer: {
+      ownerType: formData.value.ownerType,
+      corporateName: isNonIndividualOwner.value ? formData.value.corporateName.trim() || null : null,
+      lastName: isNonIndividualOwner.value ? '' : formData.value.lastName.trim(),
+      firstName: isNonIndividualOwner.value ? '' : formData.value.firstName.trim(),
+      middleName: isNonIndividualOwner.value ? null : formData.value.middleName.trim() || null,
+      suffix: isNonIndividualOwner.value ? null : formData.value.suffix.trim() || null,
+      tin: formData.value.tin.trim() || null,
+      address: formData.value.address.trim(),
+      contact: formData.value.contact.trim(),
+      email: formData.value.email.trim() || null,
+    },
+    property: {
+      pin: formData.value.pin.trim() || null,
+      arpNumber: formData.value.arpNumber.trim() || null,
+      titleType: formData.value.titleType || null,
+      titleNumber: formData.value.titleType === 'Untitled' ? null : formData.value.titleNumber.trim() || null,
+      titleDate: formData.value.titleType === 'Untitled' ? null : formData.value.titleDate || null,
+      propertyKind: formData.value.propertyKind || 'Land',
+      landClassification: formData.value.landClassification || null,
+      actualUse: formData.value.actualUse || null,
+      totalArea: formData.value.totalArea === '' ? 0 : Number(formData.value.totalArea),
+      areaUnit: formData.value.areaUnit,
+      surveyNumber: formData.value.surveyNumber.trim() || null,
+      cadastralLotNo: formData.value.cadastralLotNo.trim() || null,
+      blockNo: formData.value.blockNo.trim() || null,
+    },
+    location: {
+      street: formData.value.street.trim() || null,
+      sitioPurok: formData.value.sitioPurok.trim() || null,
+      barangay: formData.value.barangay || null,
+      municipality: formData.value.municipality,
+      province: formData.value.province,
+      zip: formData.value.zip,
+    },
+    technical: {
+      northBoundary: formData.value.northBoundary.trim() || null,
+      southBoundary: formData.value.southBoundary.trim() || null,
+      eastBoundary: formData.value.eastBoundary.trim() || null,
+      westBoundary: formData.value.westBoundary.trim() || null,
+      mappingReference: formData.value.mappingReference.trim() || null,
+      ocularInspectionDate: formData.value.ocularInspectionDate || null,
+      boundariesVerified: formData.value.boundariesVerified,
+      technicalVerificationNotes: formData.value.technicalVerificationNotes.trim() || null,
+      buildingClassification: primaryBuilding?.classification ?? null,
+      buildingActualUse: primaryBuilding?.actualUse ?? null,
+      buildingType: primaryBuilding?.structuralType ?? null,
+      floors: primaryBuilding?.floors ?? null,
+      buildingArea: primaryBuilding?.buildingArea ?? null,
+      yearBuilt: primaryBuilding?.yearBuilt ?? null,
+      buildings: normalizedBuildings,
+      declaredBuildingCount:
+        formData.value.propertyKind === 'Land with Improvements'
+          ? Math.max(1, formData.value.buildings.length)
+          : 0,
+      plantsTrees: formData.value.plantsTrees.map((p) => ({
+        plantKind: p.plantKind,
+        customPlantKind: p.plantKind === 'Other' ? (p.customPlantKind || '').trim() || null : null,
+        ageBracket: p.ageBracket,
+        bearingStatus: p.bearingStatus,
+        quantity: Number(p.quantity) || 1,
+      })),
+      declaredPlantsTreesCount: formData.value.plantsTrees.length,
+    },
+  }
+}
 
 const validateStep = (stepIdx: number): string | null => {
   if (stepIdx === 0) {
@@ -2780,7 +3587,10 @@ const validateStep = (stepIdx: number): string | null => {
   }
 
   if (stepIdx === 2) {
-    if (formData.value.pin.trim() && !pinFormatValid.value) {
+    if (!formData.value.pin.trim()) {
+      return 'Assign a BLGF PIN (or use Auto-Suggest Next BLGF PIN) before proceeding.'
+    }
+    if (!pinFormatValid.value) {
       return 'PIN must match numeric BLGF format (e.g. 026-20-0001-001-01).'
     }
     if (formData.value.titleType !== 'Untitled' && !formData.value.titleNumber.trim()) {
@@ -2806,14 +3616,19 @@ const validateStep = (stepIdx: number): string | null => {
       return 'All four adjoining boundaries (North, South, East, West) are required before submission.'
     }
     if (formData.value.propertyKind === 'Land with Improvements') {
-      if (formData.value.floors !== '' && (Number(formData.value.floors) < 1 || !Number.isInteger(Number(formData.value.floors)))) {
-        return 'Number of Storeys must be a whole number of at least 1.'
-      }
-      if (formData.value.buildingArea !== '' && Number(formData.value.buildingArea) <= 0) {
-        return 'Total Floor Area must be greater than zero.'
-      }
-      if (yearBuiltError.value) {
-        return yearBuiltError.value
+      for (let i = 0; i < formData.value.buildings.length; i++) {
+        const b = formData.value.buildings[i]
+        const prefix = formData.value.buildings.length > 1 ? `Building #${i + 1}: ` : ''
+        if (b.floors !== '' && (Number(b.floors) < 1 || !Number.isInteger(Number(b.floors)))) {
+          return `${prefix}Number of Storeys must be a whole number of at least 1.`
+        }
+        if (b.buildingArea !== '' && Number(b.buildingArea) <= 0) {
+          return `${prefix}Total Floor Area must be greater than zero.`
+        }
+        const yrErr = buildingYearBuiltError(b)
+        if (yrErr) {
+          return `${prefix}${yrErr}`
+        }
       }
     }
     for (let i = 0; i < formData.value.plantsTrees.length; i++) {
@@ -2827,6 +3642,9 @@ const validateStep = (stepIdx: number): string | null => {
         return `Plants / Trees #${i + 1}: Quantity must be a whole number of at least 1.`
       }
     }
+    if (formData.value.ocularInspectionDate && formData.value.ocularInspectionDate > todayIso) {
+      return 'Ocular Inspection Date cannot be in the future.'
+    }
   }
 
   return null
@@ -2834,8 +3652,16 @@ const validateStep = (stepIdx: number): string | null => {
 
 const stepIssueMessage = (idx: number): string | null => {
   if (idx <= 3) return validateStep(idx)
-  if (idx === 4 && missingRequiredDocs.value.length > 0) {
-    return `Missing / returned required documents: ${missingRequiredDocs.value.join(', ')}`
+  if (idx === 4) {
+    if (missingRequiredDocs.value.length > 0) {
+      return `Missing / returned required documents: ${missingRequiredDocs.value.join(', ')}`
+    }
+    if (unverifiedRequiredDocs.value.length > 0) {
+      return `Unverified required documents: ${unverifiedRequiredDocs.value.join(', ')}`
+    }
+  }
+  if (idx === 5 && wizardAssessmentError.value) {
+    return wizardAssessmentError.value
   }
   return null
 }
@@ -2885,6 +3711,16 @@ const submissionBlockers = computed<SubmissionBlocker[]>(() => {
       focusDocType: missingRequiredDocs.value[0],
     })
   }
+  if (unverifiedRequiredDocs.value.length > 0) {
+    const names = unverifiedRequiredDocs.value.map(
+      (t) => getDocumentDisplayMeta(t, formData.value.titleType).displayName,
+    )
+    list.push({
+      message: `Required document(s) pending Clerk verification: ${names.join(', ')}`,
+      actionLabel: 'Verify Documents',
+      step: 4,
+    })
+  }
   const extraRejectedDocs = rejectedDocs.value.filter(
     (doc) => !missingRequiredDocs.value.includes(doc.type),
   )
@@ -2899,6 +3735,13 @@ const submissionBlockers = computed<SubmissionBlocker[]>(() => {
       focusDocType: extraRejectedDocs[0].type,
     })
   }
+  if (wizardAssessmentError.value) {
+    list.push({
+      message: `Step 6 (Appraisal): ${wizardAssessmentError.value}`,
+      actionLabel: 'Open Appraisal',
+      step: 5,
+    })
+  }
   if (duplicateCheck.value?.hasBlocking && !list.some((b) => b.message.toLowerCase().includes('duplicate'))) {
     list.push({
       message: 'Resolve blocking duplicate property conflict(s) before submitting.',
@@ -2910,7 +3753,7 @@ const submissionBlockers = computed<SubmissionBlocker[]>(() => {
     list.push({
       message: 'Enter a Clerk Correction Note describing the fixes made.',
       actionLabel: 'Add Note',
-      step: 5,
+      step: 6,
     })
   }
   return list
@@ -2939,15 +3782,7 @@ const validateAllSteps = (): { step: number; message: string } | null => {
 }
 
 const syncDocumentsFromApp = (app: PropertyApplication) => {
-  const empty = createEmptyDocuments()
-  if (!app.documents?.length) {
-    documents.value = empty
-    return
-  }
-  documents.value = empty.map((slot) => {
-    const existing = app.documents!.find((d) => d.type === slot.type)
-    return existing ? { ...slot, ...existing, previewUrl: undefined } : slot
-  })
+  documents.value = mergeDocumentsFromServer(app.documents)
 }
 
 const ensureDraftApplication = async (): Promise<boolean> => {
@@ -2996,12 +3831,20 @@ const handleNextStep = async () => {
     if (!ok) return
   }
 
+  if (currentStep.value === 4) {
+    const ok = await ensureDraftApplication()
+    if (!ok) return
+  }
+
   if (currentStep.value < stepConfigs.length - 1) {
     currentStep.value++
     if (currentStep.value > maxReachedStep.value) {
       maxReachedStep.value = currentStep.value
     }
     if (currentStep.value === 5) {
+      await ensureWizardAssessment(false)
+    } else if (currentStep.value === 6) {
+      await refreshWizardAssessment()
       void runDuplicateCheck()
     }
   }
@@ -3018,11 +3861,17 @@ const canJumpToStep = (idx: number) =>
 const jumpToStep = async (idx: number) => {
   if (!canJumpToStep(idx)) return
   stepError.value = ''
-  if (idx === 4 && !editingId.value) {
+  if ((idx === 4 || idx === 5) && !editingId.value) {
     const ok = await ensureDraftApplication()
     if (!ok) return
   }
   currentStep.value = idx
+  if (idx === 5) {
+    await ensureWizardAssessment(false)
+  } else if (idx === 6) {
+    await refreshWizardAssessment()
+    void runDuplicateCheck()
+  }
 }
 
 const loadFromProperty = (app: PropertyApplication) => {
@@ -3126,12 +3975,45 @@ const loadFromProperty = (app: PropertyApplication) => {
     formData.value.southBoundary = tech.southBoundary || ''
     formData.value.eastBoundary = tech.eastBoundary || ''
     formData.value.westBoundary = tech.westBoundary || ''
-    formData.value.buildingClassification = tech.buildingClassification || ''
-    formData.value.buildingActualUse = tech.buildingActualUse || ''
-    formData.value.buildingType = normalizeStructuralTypeOption(tech.buildingType)
-    formData.value.floors = tech.floors || ''
-    formData.value.buildingArea = tech.buildingArea || ''
-    formData.value.yearBuilt = tech.yearBuilt != null && tech.yearBuilt !== '' ? String(tech.yearBuilt) : ''
+    formData.value.mappingReference = tech.mappingReference || ''
+    formData.value.ocularInspectionDate = tech.ocularInspectionDate || ''
+    formData.value.boundariesVerified = !!tech.boundariesVerified
+    formData.value.technicalVerificationNotes = tech.technicalVerificationNotes || ''
+    const targetBuildingCount =
+      formData.value.propertyKind === 'Land with Improvements'
+        ? Math.max(1, Number(tech.declaredBuildingCount ?? 0))
+        : 0
+    if (Array.isArray(tech.buildings) && tech.buildings.length > 0) {
+      formData.value.buildings = tech.buildings.map((b) => ({
+        classification: b.classification || '',
+        actualUse: b.actualUse || '',
+        structuralType: normalizeStructuralTypeOption(b.structuralType),
+        floors: b.floors != null && b.floors !== '' ? String(b.floors) : '',
+        buildingArea: b.buildingArea != null && b.buildingArea !== '' ? String(b.buildingArea) : '',
+        yearBuilt: b.yearBuilt != null && b.yearBuilt !== '' ? String(b.yearBuilt) : '',
+      }))
+    } else if (
+      formData.value.propertyKind === 'Land with Improvements' ||
+      tech.buildingType ||
+      tech.buildingArea
+    ) {
+      formData.value.buildings = [
+        {
+          classification: tech.buildingClassification || '',
+          actualUse: tech.buildingActualUse || '',
+          structuralType: normalizeStructuralTypeOption(tech.buildingType),
+          floors: tech.floors || '',
+          buildingArea: tech.buildingArea || '',
+          yearBuilt: tech.yearBuilt != null && tech.yearBuilt !== '' ? String(tech.yearBuilt) : '',
+        },
+      ]
+    } else {
+      formData.value.buildings = []
+    }
+    while (formData.value.buildings.length < targetBuildingCount) {
+      formData.value.buildings.push(createDefaultBuilding())
+    }
+
     formData.value.plantsTrees = Array.isArray(tech.plantsTrees)
       ? tech.plantsTrees.map((p) => ({
           plantKind: p.plantKind || 'Coconut',
@@ -3141,10 +4023,15 @@ const loadFromProperty = (app: PropertyApplication) => {
           quantity: p.quantity ?? 1,
         }))
       : []
+    const targetPlantsCount = Math.max(0, Number(tech.declaredPlantsTreesCount ?? 0))
+    while (formData.value.plantsTrees.length < targetPlantsCount) {
+      addPlantTreeItem()
+    }
   }
 
   syncDocumentsFromApp(app)
   void runDuplicateCheck()
+  void refreshWizardAssessment()
 }
 
 onMounted(async () => {
@@ -3159,6 +4046,9 @@ onMounted(async () => {
         const stepIndex = parseInt(step, 10)
         if (!Number.isNaN(stepIndex) && stepIndex >= 0 && stepIndex < stepConfigs.length) {
           currentStep.value = stepIndex
+          if (stepIndex === 5) {
+            await ensureWizardAssessment(false)
+          }
         }
       }
     } catch (e) {
@@ -3209,6 +4099,16 @@ const openSubmitConfirm = () => {
   if (missingRequiredDocs.value.length > 0) {
     stepError.value = `Upload (or replace rejected) required documents: ${missingRequiredDocs.value.join(', ')}.`
     openDocumentDrawer(missingRequiredDocs.value[0])
+    return
+  }
+  if (unverifiedRequiredDocs.value.length > 0) {
+    stepError.value = `Verify all required documents on Step 5 before submitting: ${unverifiedRequiredDocs.value.join(', ')}.`
+    currentStep.value = 4
+    return
+  }
+  if (wizardAssessmentError.value) {
+    stepError.value = wizardAssessmentError.value
+    currentStep.value = 5
     return
   }
   if (editingStatus.value === 'Returned' && correctionNotes.value.trim().length < 3) {

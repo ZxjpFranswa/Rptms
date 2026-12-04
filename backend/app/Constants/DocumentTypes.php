@@ -227,10 +227,55 @@ class DocumentTypes
         'Barangay / LGU Clearance ID' => 'LGU-ID',
     ];
 
+    public static function baseType(string $type): string
+    {
+        return preg_replace('/\s+#\d+$/', '', trim($type)) ?? trim($type);
+    }
+
+    public static function slotIndex(string $type): ?int
+    {
+        if (preg_match('/\s+#(\d+)$/', trim($type), $matches)) {
+            $idx = (int) $matches[1];
+
+            return $idx >= 2 ? $idx : null;
+        }
+
+        return null;
+    }
+
+    public static function indexedType(string $baseType, int $index): string
+    {
+        return $index <= 1 ? $baseType : "{$baseType} #{$index}";
+    }
+
+    public static function isValidType(string $type): bool
+    {
+        if (in_array($type, self::ALL, true)) {
+            return true;
+        }
+
+        $idx = self::slotIndex($type);
+        if ($idx === null || $idx < 2 || $idx > 50) {
+            return false;
+        }
+
+        $base = self::baseType($type);
+
+        return in_array($base, self::ALL, true);
+    }
+
     public static function folderSlugFor(string $type): string
     {
         if (isset(self::FOLDER_SLUGS[$type])) {
             return self::FOLDER_SLUGS[$type];
+        }
+
+        $idx = self::slotIndex($type);
+        if ($idx !== null) {
+            $base = self::baseType($type);
+            if (isset(self::FOLDER_SLUGS[$base])) {
+                return self::FOLDER_SLUGS[$base]."-{$idx}";
+            }
         }
 
         $slug = Str::slug($type);
@@ -242,6 +287,14 @@ class DocumentTypes
     {
         if (isset(self::FILE_CODES[$type])) {
             return self::FILE_CODES[$type];
+        }
+
+        $idx = self::slotIndex($type);
+        if ($idx !== null) {
+            $base = self::baseType($type);
+            if (isset(self::FILE_CODES[$base])) {
+                return self::FILE_CODES[$base]."-{$idx}";
+            }
         }
 
         $code = strtoupper(Str::slug($type));
@@ -326,9 +379,11 @@ class DocumentTypes
         bool $isOwnerDeclarant = true,
         int $checklistVersion = 2,
         ?string $propertyKind = 'Land',
+        int $buildingCount = 1,
     ): array {
         $isUntitled = strcasecmp(trim((string) $titleType), 'Untitled') === 0;
         $hasBuilding = strcasecmp(trim((string) $propertyKind), 'Land with Improvements') === 0;
+        $resolvedBuildingCount = $hasBuilding ? max(1, min(50, $buildingCount)) : 0;
 
         if ($checklistVersion <= 1) {
             $required = ['Government ID'];
@@ -342,8 +397,12 @@ class DocumentTypes
 
         $required = $isUntitled ? self::UNTITLED_REQUIRED : self::TITLED_REQUIRED;
 
-        if ($hasBuilding) {
-            $required = array_merge($required, self::BUILDING_REQUIRED);
+        if ($resolvedBuildingCount > 0) {
+            for ($i = 1; $i <= $resolvedBuildingCount; $i++) {
+                foreach (self::BUILDING_REQUIRED as $bType) {
+                    $required[] = self::indexedType($bType, $i);
+                }
+            }
         }
 
         if (! $isOwnerDeclarant && ! in_array('Authorization (SPA)', $required, true)) {
@@ -370,9 +429,13 @@ class DocumentTypes
         int $checklistVersion = 2,
         ?string $propertyKind = 'Land',
         bool $hasPlantsTrees = false,
+        int $buildingCount = 1,
+        int $plantsTreesCount = 0,
     ): array {
         $isUntitled = strcasecmp(trim((string) $titleType), 'Untitled') === 0;
         $hasBuilding = strcasecmp(trim((string) $propertyKind), 'Land with Improvements') === 0;
+        $resolvedBuildingCount = $hasBuilding ? max(1, min(50, $buildingCount)) : 0;
+        $resolvedPlantsCount = $hasPlantsTrees ? max(1, min(50, $plantsTreesCount)) : max(0, min(50, $plantsTreesCount));
 
         $slots = $isUntitled
             ? array_merge(self::UNTITLED_REQUIRED, self::UNTITLED_CONDITIONAL)
@@ -390,12 +453,20 @@ class DocumentTypes
             $slots[] = 'Exemption Document';
         }
 
-        if ($hasBuilding) {
-            $slots = array_merge($slots, self::BUILDING_CONDITIONAL, self::BUILDING_REQUIRED);
+        if ($resolvedBuildingCount > 0) {
+            for ($i = 1; $i <= $resolvedBuildingCount; $i++) {
+                foreach (array_merge(self::BUILDING_REQUIRED, self::BUILDING_CONDITIONAL) as $bType) {
+                    $slots[] = self::indexedType($bType, $i);
+                }
+            }
         }
 
-        if ($hasPlantsTrees) {
-            $slots = array_merge($slots, self::PLANTS_TREES_CONDITIONAL);
+        if ($resolvedPlantsCount > 0) {
+            for ($i = 1; $i <= $resolvedPlantsCount; $i++) {
+                foreach (self::PLANTS_TREES_CONDITIONAL as $pType) {
+                    $slots[] = self::indexedType($pType, $i);
+                }
+            }
         }
 
         return array_values(array_unique($slots));
@@ -413,9 +484,11 @@ class DocumentTypes
         int $checklistVersion = 2,
         ?string $propertyKind = 'Land',
         bool $hasPlantsTrees = false,
+        int $buildingCount = 1,
+        int $plantsTreesCount = 0,
     ): array {
-        $required = self::requiredFor($titleType, $taxExempt, $isOwnerDeclarant, $checklistVersion, $propertyKind);
-        $applicable = self::applicableFor($titleType, $taxExempt, $isOwnerDeclarant, $checklistVersion, $propertyKind, $hasPlantsTrees);
+        $required = self::requiredFor($titleType, $taxExempt, $isOwnerDeclarant, $checklistVersion, $propertyKind, $buildingCount);
+        $applicable = self::applicableFor($titleType, $taxExempt, $isOwnerDeclarant, $checklistVersion, $propertyKind, $hasPlantsTrees, $buildingCount, $plantsTreesCount);
 
         return array_values(array_diff($applicable, $required));
     }

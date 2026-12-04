@@ -1,6 +1,6 @@
 import { useApi } from '@/composables/useApi'
 import { endpoints } from '@/services/api'
-import type { PlantTreeDeclaration } from '@/stores/property'
+import type { BuildingDeclaration, PlantTreeDeclaration } from '@/stores/property'
 
 export type ItemType = 'Land' | 'Building' | 'Machinery' | 'Plants/Trees'
 export type AssessmentStatus =
@@ -213,6 +213,7 @@ export interface PlantPricingResult {
 export interface Assessment {
   id: string
   application_id: string
+  application_status?: string
   pin: string | null
   arp_number: string | null
   total_market_value: string
@@ -232,6 +233,7 @@ export interface Assessment {
   valuation_summary?: ValuationSummary | null
   tax_summary?: TaxSummary | null
   annual_tax_increase?: AnnualTaxIncrease | null
+  registration_context?: Record<string, any> | null
 }
 
 export interface SaveAssessmentPayload {
@@ -284,6 +286,7 @@ export interface AssessmentRow {
   building_area: number
   building_storeys: number
   building_year_built?: number | null
+  buildings?: BuildingDeclaration[]
   plants_trees?: PlantTreeDeclaration[]
   tax_exempt: boolean
   exemption_claim_status?: string
@@ -406,6 +409,16 @@ export async function saveAssessmentApi(applicationId: string, payload: SaveAsse
   return data
 }
 
+export async function syncAssessmentFromRegistrationApi(
+  applicationId: string,
+  forceSync = false,
+): Promise<Assessment> {
+  const { data } = await useApi().post<Assessment>(`${base(applicationId)}/sync-from-registration`, {
+    force_sync: forceSync,
+  })
+  return data
+}
+
 export async function saveLandPriceModifiersApi(
   applicationId: string,
   items: Array<{ id: string; price_modifiers: Record<string, number> }>,
@@ -425,6 +438,27 @@ export async function saveBuildingPricingApi(
   }>,
 ) {
   const { data } = await useApi().post<Assessment>(`${base(applicationId)}/building-pricing`, { items })
+  return data
+}
+
+export async function saveCustomPlantPricingApi(
+  applicationId: string,
+  items: Array<{ id: string; unit_value: number; custom_plant_kind?: string }>,
+): Promise<Assessment> {
+  const { data } = await useApi().post<Assessment>(`${base(applicationId)}/plant-pricing`, { items })
+  return data
+}
+
+export async function saveAssessmentTaxabilityApi(
+  applicationId: string,
+  payload: { is_taxable: boolean; exemption_reason?: string | null },
+): Promise<Assessment> {
+  const { data } = await useApi().post<Assessment>(`${base(applicationId)}/taxability`, payload)
+  return data
+}
+
+export async function reopenAssessmentApi(applicationId: string): Promise<Assessment> {
+  const { data } = await useApi().post<Assessment>(`${base(applicationId)}/reopen`)
   return data
 }
 

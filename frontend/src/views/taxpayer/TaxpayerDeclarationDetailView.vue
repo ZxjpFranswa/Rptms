@@ -44,12 +44,16 @@
             <StatusBadge :status="declaration.status" :label="friendlyStatusLabel(declaration.status)" size="md" />
           </div>
           <h1 class="text-xl sm:text-2xl font-bold text-primary-900 dark:text-white">
-            {{ declaration.property?.titleType || 'Property' }} Declaration — Brgy. {{ declaration.barangay || 'Magarao' }}
+            {{ declaration.property?.titleType || 'Property' }} Declaration{{ declaration.barangay ? ` — Brgy. ${declaration.barangay}` : '' }}
           </h1>
           <p class="text-xs text-gray-500 dark:text-gray-400">
-            {{ declaration.property?.propertyKind || 'Land' }} · {{ declaration.propertyType }}
+            {{ declaration.property?.propertyKind || 'Land' }}
+            <template v-if="declaration.property?.landClassification"> · {{ declaration.property.landClassification }}</template>
             <template v-if="declaration.propertyRecord?.pin">
               · <strong class="font-mono text-emerald-700 dark:text-emerald-400">Official PIN: {{ declaration.propertyRecord.pin }}</strong>
+            </template>
+            <template v-if="declaration.assessmentSummary?.tdNumber">
+              · <strong class="font-mono text-primary-700 dark:text-primary-400">TD No.: {{ declaration.assessmentSummary.tdNumber }}</strong>
             </template>
           </p>
         </div>
@@ -97,20 +101,42 @@
         <strong>Awaiting Office Review:</strong>
         {{
           declaration.status === 'Pending_Intake'
-            ? 'Your online declaration and documents are currently queued for initial Assessment Clerk intake verification.'
+            ? 'Your online declaration and documents are currently queued for Assessment Clerk verification, PIN assignment, and appraisal computation.'
             : declaration.status === 'On_Hold'
               ? `Your declaration is temporarily on hold for field/record verification.${declaration.holdReason ? ` Reason: ${declaration.holdReason}` : ''}`
-              : 'Your declaration passed clerk intake and is now under Municipal Assessor review for final verification and PIN assignment.'
+              : 'Your declaration passed clerk verification and appraisal and is now under Municipal Assessor review for final approval and Tax Declaration issuance.'
         }}
       </div>
 
       <div
         v-else-if="declaration.status === 'Active'"
-        class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200"
+        class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs sm:text-sm text-emerald-900 dark:text-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
       >
-        <strong>Approved &amp; Active:</strong>
-        Your property declaration has been approved by the Municipal Assessor.
-        <span v-if="declaration.propertyRecord?.pin"> Official PIN: <strong class="font-mono">{{ declaration.propertyRecord.pin }}</strong>.</span>
+        <div class="space-y-1">
+          <p>
+            <strong>Approved &amp; Active:</strong>
+            Your property declaration has been approved by the Municipal Assessor.
+            <span v-if="declaration.propertyRecord?.pin"> Official PIN: <strong class="font-mono">{{ declaration.propertyRecord.pin }}</strong>.</span>
+          </p>
+          <p v-if="declaration.assessmentSummary?.tdNumber" class="text-xs text-emerald-800 dark:text-emerald-300">
+            Tax Declaration No.: <strong class="font-mono">{{ declaration.assessmentSummary.tdNumber }}</strong> ·
+            Assessed Value:
+            <strong class="font-mono">
+              ₱{{ Number(declaration.assessmentSummary.totalAssessedValue ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+            </strong> ·
+            Taxability: <strong>{{ declaration.assessmentSummary.taxabilityStatus || 'Taxable' }}</strong>
+            <template v-if="declaration.assessmentSummary.effectiveYear">
+              (Effective Q{{ declaration.assessmentSummary.effectiveQuarter ?? 1 }} {{ declaration.assessmentSummary.effectiveYear }})
+            </template>
+          </p>
+        </div>
+        <router-link
+          v-if="declaration.assessmentSummary?.tdNumber && declaration.assessmentSummary.taxabilityStatus !== 'Exempt'"
+          to="/taxpayer/portal"
+          class="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg whitespace-nowrap self-start sm:self-center transition"
+        >
+          View My RPT Dues →
+        </router-link>
       </div>
 
       <!-- Compact Document Summary Bar -->
@@ -129,7 +155,7 @@
             v-if="missingRequired.length > 0"
             class="text-xs font-semibold text-red-700 dark:text-red-400"
           >
-            Missing / Flagged: {{ missingRequired.map((t) => getDocumentDisplayMeta(t, declaration?.property?.titleType).displayName).join(', ') }}
+            Missing / Flagged: {{ missingRequired.map((t) => displayMetaFor(t).displayName).join(', ') }}
           </span>
         </div>
 
@@ -185,103 +211,227 @@
 
         <div class="space-y-2.5">
           <div
-            v-for="doc in docSummary.visibleDocs"
-            :key="doc.type"
-            class="p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            v-for="group in groupedVisibleDocs"
+            :key="group.baseType"
+            class="p-3.5 rounded-xl border flex flex-col gap-2.5"
             :class="
-              doc.uploadStatus === 'Rejected'
+              group.overallStatus === 'Rejected'
                 ? 'border-red-300 dark:border-red-800 bg-red-50/30 dark:bg-red-950/20'
                 : 'border-gray-200 dark:border-gray-700'
             "
           >
-            <div class="min-w-0 space-y-1">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-semibold text-sm text-gray-900 dark:text-white">
-                  {{ getDocumentDisplayMeta(doc.type, declaration.property?.titleType).displayName }}
-                </span>
-                <span
-                  class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
-                  :class="
-                    docSummary.requiredTypes.includes(doc.type)
-                      ? 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200'
-                      : 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200'
-                  "
-                >
-                  {{ docSummary.requiredTypes.includes(doc.type) ? 'Required' : 'Conditional' }}
-                </span>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div class="min-w-0 space-y-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-semibold text-sm text-gray-900 dark:text-white">
+                    {{ baseDisplayMetaFor(group.baseType).displayName }}
+                  </span>
+                  <span
+                    class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                    :class="
+                      group.requiredCount > 0
+                        ? 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200'
+                        : 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200'
+                    "
+                  >
+                    {{ group.requiredCount > 0 ? 'Required' : 'Conditional' }}
+                  </span>
+                  <span
+                    v-if="group.supportsMultipleFiles && group.itemLabelPrefix !== 'File' && group.docs.length > 1"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-bold"
+                    :class="
+                      group.itemLabelPrefix === 'Plants/Trees'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
+                        : 'bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200'
+                    "
+                  >
+                    {{ group.uploadedCount }}/{{ group.docs.length }} {{ group.itemLabelPrefix === 'Plants/Trees' ? 'plants/trees' : `${group.itemLabelPrefix.toLowerCase()}s` }}
+                  </span>
+                  <span
+                    v-else-if="group.supportsMultipleFiles && group.uploadedCount > 0"
+                    class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200"
+                  >
+                    {{ group.uploadedCount }} file{{ group.uploadedCount === 1 ? '' : 's' }}
+                  </span>
+                </div>
+                <p v-if="!group.docs.some((d) => d.fileName)" class="text-xs text-gray-500 dark:text-gray-400">
+                  No file uploaded yet
+                </p>
               </div>
-              <p class="text-xs text-gray-600 dark:text-gray-300 truncate">
-                {{ doc.fileName || 'No file uploaded yet' }}
-                <template v-if="doc.fileSize"> · {{ formatFileSize(doc.fileSize) }}</template>
-                <template v-if="doc.uploadedAt"> · Uploaded {{ formatShortUploadDate(doc.uploadedAt) }}</template>
-              </p>
-              <p
-                v-if="doc.uploadStatus === 'Rejected' && doc.rejectionRemarks"
-                class="text-xs text-red-800 dark:text-red-200 font-medium"
-              >
-                Correction requested: {{ doc.rejectionRemarks }}
-              </p>
+
+              <div class="flex items-center gap-2 flex-shrink-0">
+                <StatusBadge
+                  :status="group.overallStatus"
+                  :label="groupStatusLabel(group)"
+                />
+                <button
+                  v-if="canModify"
+                  type="button"
+                  class="px-3 py-1 text-xs font-semibold rounded-lg"
+                  :class="
+                    group.overallStatus === 'Rejected'
+                      ? 'bg-red-600 hover:bg-red-700 text-white'
+                      : 'bg-primary-800 hover:bg-primary-900 text-white'
+                  "
+                  @click="openDrawer(group.baseType)"
+                >
+                  {{
+                    group.overallStatus === 'Rejected'
+                      ? 'Replace'
+                      : group.overallStatus === 'Verified'
+                        ? 'Add File'
+                        : group.supportsMultipleFiles && group.uploadedCount > 0
+                          ? 'Add / Manage'
+                          : group.uploadedCount > 0
+                            ? 'Update'
+                            : 'Upload'
+                  }}
+                </button>
+              </div>
             </div>
 
-            <div class="flex items-center gap-2 flex-shrink-0">
-              <StatusBadge
-                :status="doc.uploadStatus"
-                :label="formatDocumentStatusLabel(doc.uploadStatus, { applicationStatus: declaration.status })"
-              />
-              <button
-                v-if="isDocumentViewable(doc)"
-                type="button"
-                class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-primary-800 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/40 rounded-lg"
-                @click="previewDoc = { ...doc, previewUrl: undefined }"
+            <!-- Uploaded / Flagged files inside the card -->
+            <div v-if="group.docs.some((d) => d.fileName || d.uploadStatus === 'Rejected')" class="space-y-1.5">
+              <div
+                v-for="fileDoc in group.docs.filter((d) => d.fileName || d.uploadStatus === 'Rejected')"
+                :key="fileDoc.type"
+                class="px-3 py-2 rounded-lg bg-gray-50 dark:bg-gray-900/50 border border-gray-200/80 dark:border-gray-700 flex items-center justify-between gap-2 text-xs"
               >
-                <EyeIcon class="w-4 h-4" />
-                <span>Preview</span>
-              </button>
-              <button
-                v-if="canModify && doc.uploadStatus !== 'Verified'"
-                type="button"
-                class="px-3 py-1 text-xs font-semibold rounded-lg"
-                :class="
-                  doc.uploadStatus === 'Rejected'
-                    ? 'bg-red-600 hover:bg-red-700 text-white'
-                    : 'bg-primary-800 hover:bg-primary-900 text-white'
-                "
-                @click="openDrawer(doc.type)"
-              >
-                {{ doc.uploadStatus === 'Rejected' ? 'Replace' : doc.fileName ? 'Update' : 'Upload' }}
-              </button>
+                <div class="min-w-0 space-y-0.5">
+                  <p class="text-gray-800 dark:text-gray-200 truncate">
+                    <strong v-if="group.supportsMultipleFiles && (group.requiredCount > 1 || group.uploadedCount > 1)" class="text-primary-700 dark:text-primary-400 mr-1">
+                      {{ group.itemLabelPrefix }} #{{ documentSlotIndex(fileDoc.type) ?? 1 }}:
+                    </strong>
+                    {{ fileDoc.fileName || 'No file uploaded' }}
+                    <template v-if="fileDoc.fileSize"> · {{ formatFileSize(fileDoc.fileSize) }}</template>
+                    <template v-if="fileDoc.uploadedAt"> · Uploaded {{ formatShortUploadDate(fileDoc.uploadedAt) }}</template>
+                  </p>
+                  <p
+                    v-if="fileDoc.uploadStatus === 'Rejected' && fileDoc.rejectionRemarks"
+                    class="text-xs text-red-800 dark:text-red-200 font-medium"
+                  >
+                    Correction requested: {{ fileDoc.rejectionRemarks }}
+                  </p>
+                </div>
+                <button
+                  v-if="isDocumentViewable(fileDoc)"
+                  type="button"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-primary-800 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/40 rounded-lg flex-shrink-0"
+                  @click="previewDoc = { ...fileDoc, previewUrl: undefined }"
+                >
+                  <EyeIcon class="w-4 h-4" />
+                  <span>Preview</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Property & Technical Summary + Status History -->
+      <!-- Declaration Summary & Encoded Property Details + Status History -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <section class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 space-y-3 text-xs">
-          <h2 class="text-base font-bold text-primary-900 dark:text-white">Submitted Property Information</h2>
+          <h2 class="text-base font-bold text-primary-900 dark:text-white">Declaration Summary</h2>
           <div class="grid grid-cols-2 gap-3">
-            <InfoField label="Title Type" :value="declaration.property?.titleType" />
-            <InfoField v-if="declaration.property?.titleType !== 'Untitled'" label="Title Number" :value="declaration.property?.titleNumber" />
-            <InfoField label="Property Kind" :value="declaration.property?.propertyKind" />
-            <InfoField label="Classification" :value="declaration.property?.landClassification || declaration.propertyType" />
-            <InfoField label="Land Area" :value="formatAreaDisplay(declaration.property?.totalArea, declaration.property?.areaUnit)" />
-            <InfoField label="Barangay" :value="declaration.barangay" />
-            <InfoField label="Lot / Survey No." :value="[declaration.property?.cadastralLotNo, declaration.property?.surveyNumber].filter(Boolean).join(' · ')" />
+            <InfoField label="Ownership / Title Type" :value="declaration.property?.titleType" />
             <InfoField
-              label="Boundaries (N/S/E/W)"
-              :value="[declaration.technical?.northBoundary, declaration.technical?.southBoundary, declaration.technical?.eastBoundary, declaration.technical?.westBoundary].filter(Boolean).join(' / ')"
-              colspan
+              label="Property Kind"
+              :value="
+                declaration.property?.propertyKind === 'Land with Improvements'
+                  ? `Land with Improvements (${effectiveBuildingCount} building${effectiveBuildingCount === 1 ? '' : 's'})`
+                  : declaration.property?.propertyKind
+              "
+            />
+            <InfoField
+              label="Plants / Trees Declared"
+              :value="
+                effectivePlantsTreesCount > 0
+                  ? `${effectivePlantsTreesCount} species / group${effectivePlantsTreesCount === 1 ? '' : 's'}`
+                  : 'None'
+              "
+            />
+            <InfoField
+              label="Filing Mode"
+              :value="
+                declaration.isOwnerDeclarant ?? true
+                  ? 'Registered Owner'
+                  : `${declaration.declarantCapacity || 'Representative'}: ${declaration.declarantName || '—'}`
+              "
+            />
+            <InfoField
+              label="Tax Exemption Claim"
+              :value="declaration.taxExempt ? 'Claimed (Pending Assessor Verification)' : 'None'"
             />
           </div>
 
           <div
-            v-if="declaration.property?.propertyKind === 'Land with Improvements'"
+            v-if="hasEncodedPropertyDetails"
+            class="pt-3 border-t border-gray-100 dark:border-gray-700 space-y-3"
+          >
+            <h3 class="text-xs font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
+              Encoded Property Details
+            </h3>
+            <div class="grid grid-cols-2 gap-3">
+              <InfoField v-if="declaration.property?.titleType !== 'Untitled' && declaration.property?.titleNumber" label="Title Number" :value="declaration.property?.titleNumber" />
+              <InfoField v-if="declaration.property?.landClassification" label="Classification" :value="declaration.property?.landClassification" />
+              <InfoField v-if="Number(declaration.property?.totalArea || 0) > 0" label="Land Area" :value="formatAreaDisplay(declaration.property?.totalArea, declaration.property?.areaUnit)" />
+              <InfoField v-if="declaration.barangay" label="Barangay" :value="declaration.barangay" />
+              <InfoField v-if="declaration.property?.cadastralLotNo || declaration.property?.surveyNumber" label="Lot / Survey No." :value="[declaration.property?.cadastralLotNo, declaration.property?.surveyNumber].filter(Boolean).join(' · ')" />
+              <InfoField
+                v-if="declaration.technical?.northBoundary || declaration.technical?.southBoundary || declaration.technical?.eastBoundary || declaration.technical?.westBoundary"
+                label="Boundaries (N/S/E/W)"
+                :value="[declaration.technical?.northBoundary, declaration.technical?.southBoundary, declaration.technical?.eastBoundary, declaration.technical?.westBoundary].filter(Boolean).join(' / ')"
+                colspan
+              />
+            </div>
+          </div>
+          <p
+            v-else
+            class="pt-3 border-t border-gray-100 dark:border-gray-700 text-gray-500 dark:text-gray-400"
+          >
+            Property details (title number, area, barangay, boundaries, buildings, and plants/trees) will appear here once encoded by the Assessment Clerk from your uploaded documents.
+          </p>
+
+          <div
+            v-if="declaration.property?.propertyKind === 'Land with Improvements' && (declaration.technical?.buildings?.length || declaration.technical?.buildingType || declaration.technical?.buildingArea)"
             class="pt-3 border-t border-gray-100 dark:border-gray-700 space-y-2.5"
           >
             <h3 class="text-xs font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
               Building / Improvement Information
+              <template v-if="declaration.technical?.buildings?.length">
+                ({{ declaration.technical.buildings.length }})
+              </template>
             </h3>
-            <div class="grid grid-cols-2 gap-3">
+            <div v-if="declaration.technical?.buildings?.length" class="space-y-2.5">
+              <div
+                v-for="(bldg, bIdx) in declaration.technical.buildings"
+                :key="bIdx"
+                class="p-3 rounded-lg border border-purple-200 dark:border-purple-800/70 bg-purple-50/30 dark:bg-purple-950/20 space-y-2"
+              >
+                <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200">
+                  BUILDING #{{ bIdx + 1 }}
+                </span>
+                <div class="grid grid-cols-2 gap-3">
+                  <InfoField label="Classification" :value="bldg.classification || declaration.property?.landClassification" />
+                  <InfoField label="Actual Use" :value="bldg.actualUse || declaration.property?.actualUse" />
+                  <InfoField label="Structural Type" :value="bldg.structuralType" />
+                  <InfoField
+                    label="Total Floor Area (all storeys)"
+                    :value="bldg.buildingArea ? `${bldg.buildingArea} sq.m` : ''"
+                  />
+                  <InfoField label="Number of Storeys" :value="bldg.floors != null && bldg.floors !== '' ? String(bldg.floors) : ''" />
+                  <InfoField
+                    label="Year Built"
+                    :value="
+                      bldg.yearBuilt
+                        ? `${bldg.yearBuilt} (Age: ${Math.max(0, new Date().getFullYear() - Number(bldg.yearBuilt))} yr${Math.max(0, new Date().getFullYear() - Number(bldg.yearBuilt)) === 1 ? '' : 's'})`
+                        : ''
+                    "
+                  />
+                </div>
+              </div>
+            </div>
+            <div v-else class="grid grid-cols-2 gap-3">
               <InfoField label="Classification" :value="declaration.technical?.buildingClassification || declaration.property?.landClassification" />
               <InfoField label="Actual Use" :value="declaration.technical?.buildingActualUse || declaration.property?.actualUse" />
               <InfoField label="Structural Type" :value="declaration.technical?.buildingType" />
@@ -341,7 +491,9 @@
         :application-status="declaration.status"
         :title-type="declaration.property?.titleType || 'TCT'"
         :property-kind="declaration.property?.propertyKind || 'Land'"
-        :has-plants-trees="(declaration.technical?.plantsTrees?.length ?? 0) > 0"
+        :has-plants-trees="effectivePlantsTreesCount > 0"
+        :building-count="effectiveBuildingCount"
+        :plants-trees-count="effectivePlantsTreesCount"
         :tax-exempt="!!declaration.taxExempt"
         :is-owner-declarant="declaration.isOwnerDeclarant ?? true"
         :checklist-version="declaration.checklistVersion ?? 2"
@@ -378,6 +530,7 @@ import {
   uploadMyDeclarationDocumentApi,
 } from '@/services/taxpayerDeclarationsApi'
 import {
+  documentSlotIndex,
   formatAreaDisplay,
   formatDocumentStatusLabel,
   getDocumentDisplayMeta,
@@ -387,8 +540,11 @@ import {
   createEmptyDocuments,
   formatFileSize,
   formatShortUploadDate,
+  groupDocumentsByBaseType,
   isDocumentViewable,
+  mergeDocumentsFromServer,
   missingRequiredDocuments,
+  type DocumentCardGroup,
 } from '@/utils/documents'
 import { parseApiError } from '@/services/apiError'
 import { useToast } from '@/composables/useToast'
@@ -418,16 +574,90 @@ const canModify = computed(
   () => declaration.value?.status === 'Draft' || declaration.value?.status === 'Returned',
 )
 
+const hasEncodedPropertyDetails = computed(() => {
+  const d = declaration.value
+  if (!d) return false
+  return Boolean(
+    d.barangay ||
+      d.property?.titleNumber ||
+      d.property?.landClassification ||
+      Number(d.property?.totalArea || 0) > 0 ||
+      d.property?.cadastralLotNo ||
+      d.property?.surveyNumber ||
+      d.technical?.northBoundary ||
+      d.technical?.southBoundary ||
+      d.technical?.eastBoundary ||
+      d.technical?.westBoundary,
+  )
+})
+
+const effectiveBuildingCount = computed(() => {
+  if (declaration.value?.property?.propertyKind !== 'Land with Improvements') return 0
+  return Math.max(
+    1,
+    Number(declaration.value?.technical?.declaredBuildingCount ?? 0),
+    declaration.value?.technical?.buildings?.length ?? 0,
+  )
+})
+
+const effectivePlantsTreesCount = computed(() =>
+  Math.max(
+    Number(declaration.value?.technical?.declaredPlantsTreesCount ?? 0),
+    declaration.value?.technical?.plantsTrees?.length ?? 0,
+  ),
+)
+
+const displayMetaFor = (type: string) =>
+  getDocumentDisplayMeta(type, declaration.value?.property?.titleType, {
+    buildingCount: effectiveBuildingCount.value,
+    plantsTreesCount: effectivePlantsTreesCount.value,
+  })
+
+const baseDisplayMetaFor = (baseType: string) =>
+  getDocumentDisplayMeta(baseType, declaration.value?.property?.titleType, {
+    buildingCount: 1,
+    plantsTreesCount: 1,
+  })
+
+const groupStatusLabel = (group: DocumentCardGroup): string => {
+  if (group.rejectedCount > 0) {
+    return formatDocumentStatusLabel('Rejected', { applicationStatus: declaration.value?.status })
+  }
+  if (group.supportsMultipleFiles && group.itemLabelPrefix !== 'File' && group.docs.length > 1) {
+    const targetTotal = group.requiredCount > 1 ? group.requiredCount : group.docs.length
+    if (group.verifiedCount >= targetTotal && group.verifiedCount === group.uploadedCount) {
+      return formatDocumentStatusLabel('Verified', { applicationStatus: declaration.value?.status })
+    }
+    if (group.uploadedCount > 0) {
+      return `${group.uploadedCount}/${targetTotal} Uploaded`
+    }
+    return formatDocumentStatusLabel('Pending', { applicationStatus: declaration.value?.status })
+  }
+  if (group.supportsMultipleFiles && group.uploadedCount > 1) {
+    if (group.verifiedCount === group.uploadedCount) {
+      return `${group.uploadedCount} Accepted`
+    }
+    return `${group.uploadedCount} Files Uploaded`
+  }
+  return formatDocumentStatusLabel(group.overallStatus, { applicationStatus: declaration.value?.status })
+}
+
 const docSummary = computed(() =>
   computeDocumentSummary(localDocuments.value, {
     titleType: declaration.value?.property?.titleType,
     propertyKind: declaration.value?.property?.propertyKind ?? 'Land',
-    hasPlantsTrees: (declaration.value?.technical?.plantsTrees?.length ?? 0) > 0,
+    hasPlantsTrees: effectivePlantsTreesCount.value > 0,
+    buildingCount: effectiveBuildingCount.value,
+    plantsTreesCount: effectivePlantsTreesCount.value,
     taxExempt: !!declaration.value?.taxExempt,
     isOwnerDeclarant: declaration.value?.isOwnerDeclarant ?? true,
     checklistVersion: declaration.value?.checklistVersion ?? 2,
     requiredOverride: declaration.value?.requiredDocuments,
   }),
+)
+
+const groupedVisibleDocs = computed(() =>
+  groupDocumentsByBaseType(docSummary.value.visibleDocs, docSummary.value.requiredTypes),
 )
 
 const missingRequired = computed(() =>
@@ -438,15 +668,12 @@ const missingRequired = computed(() =>
     declaration.value?.isOwnerDeclarant ?? true,
     declaration.value?.checklistVersion ?? 2,
     declaration.value?.property?.propertyKind ?? 'Land',
+    effectiveBuildingCount.value,
   ),
 )
 
 const syncDocs = (app: PropertyApplication) => {
-  const empty = createEmptyDocuments()
-  localDocuments.value = empty.map((slot) => {
-    const found = app.documents?.find((d) => d.type === slot.type)
-    return found ? { ...slot, ...found, previewUrl: undefined } : slot
-  })
+  localDocuments.value = mergeDocumentsFromServer(app.documents)
 }
 
 const loadDeclaration = async () => {

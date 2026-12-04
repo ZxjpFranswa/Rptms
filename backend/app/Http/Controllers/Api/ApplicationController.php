@@ -105,7 +105,7 @@ class ApplicationController extends Controller
 
         $pendingIntakeApps = Application::query()
             ->where('status', ApplicationStatus::PendingIntake->value)
-            ->with(['taxpayer', 'propertyDetail', 'location', 'technicalData', 'currentDocuments'])
+            ->with(['taxpayer', 'propertyDetail', 'location', 'technicalData', 'currentDocuments', 'assessment.items'])
             ->get();
 
         $readyForFastTrack = 0;
