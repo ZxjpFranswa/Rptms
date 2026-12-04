@@ -184,6 +184,7 @@ const pageTitle = computed(() => {
     '/revenue/delinquents': 'Delinquent Accounts',
     '/treasurer/dashboard': 'Treasurer Dashboard',
     '/treasurer/penalty-approvals': 'Penalty Approvals',
+    '/treasurer/taxpayers': 'Taxpayer Register',
     '/treasurer/correction-approvals': 'Payment Corrections',
     '/treasurer/reports': 'Collection Reports',
     '/cashier/dashboard': 'Cashier Terminal',

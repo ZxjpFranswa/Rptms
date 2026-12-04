@@ -116,6 +116,7 @@
           <input
             v-model.number="form.effective_year"
             type="number"
+            :min="currentYear"
             class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none"
           />
         </div>
@@ -128,9 +129,9 @@
             v-model.number="form.effective_quarter"
             class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-amber-500 focus:outline-none"
           >
-            <option :value="1">Q1 (1st Quarter)</option>
-            <option :value="2">Q2 (2nd Quarter)</option>
-            <option :value="3">Q3 (3rd Quarter)</option>
+            <option :value="1" :disabled="form.effective_year === currentYear && currentQuarter > 1">Q1 (1st Quarter)</option>
+            <option :value="2" :disabled="form.effective_year === currentYear && currentQuarter > 2">Q2 (2nd Quarter)</option>
+            <option :value="3" :disabled="form.effective_year === currentYear && currentQuarter > 3">Q3 (3rd Quarter)</option>
             <option :value="4">Q4 (4th Quarter)</option>
           </select>
         </div>
@@ -250,92 +251,15 @@
         Loading reassessments…
       </div>
 
+      <div v-else-if="historyError" class="p-4 rounded-xl border border-red-200 bg-red-50 text-xs text-red-700">
+        {{ historyError }}
+      </div>
+
       <div v-else-if="reassessments.length === 0" class="p-6 text-center rounded-xl border border-gray-200 bg-gray-50 text-xs text-gray-500">
         No reassessments have been recorded for this property yet.
       </div>
 
-      <div
-        v-for="r in reassessments"
-        :key="r.id"
-        class="rounded-xl border p-4 bg-white shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 transition hover:shadow-md"
-        :class="r.status === 'Approved' ? 'border-emerald-200 bg-emerald-50/20' : 'border-gray-200'"
-      >
-        <div class="space-y-1">
-          <div class="flex items-center gap-2">
-            <span
-              :class="[
-                'px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wider',
-                r.reassessment_type === 'Increase'
-                  ? 'bg-emerald-100 text-emerald-800'
-                  : 'bg-rose-100 text-rose-800',
-              ]"
-            >
-              {{ r.reassessment_type }} {{ Number(r.adjustment_pct) >= 0 ? '+' : '' }}{{ r.adjustment_pct }}%
-            </span>
 
-            <span
-              :class="[
-                'px-2 py-0.5 rounded text-[11px] font-semibold',
-                r.status === 'Approved'
-                  ? 'bg-emerald-600 text-white'
-                  : r.status === 'Rejected'
-                  ? 'bg-red-100 text-red-700'
-                  : 'bg-amber-100 text-amber-800',
-              ]"
-            >
-              {{ r.status }}
-            </span>
-
-            <span class="text-xs text-gray-400">Effective {{ r.effective_year }} Q{{ r.effective_quarter }}</span>
-          </div>
-
-          <p class="text-sm font-semibold text-gray-900 mt-1">{{ r.reason }}</p>
-          <p v-if="r.remarks" class="text-xs text-gray-600">{{ r.remarks }}</p>
-
-          <p class="text-[11px] text-gray-400">
-            Requested by {{ r.creator?.full_name ?? 'Clerk' }} on {{ formatDate(r.created_at) }}
-            <template v-if="r.approver">
-              · Reviewed by {{ r.approver.full_name }}
-            </template>
-          </p>
-        </div>
-
-        <!-- Before vs After Numbers -->
-        <div class="flex items-center gap-4 text-xs shrink-0 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-          <div>
-            <p class="text-[10px] uppercase text-gray-400 font-semibold">Prev Market Value</p>
-            <p class="font-medium text-gray-700">{{ peso(r.previous_market_value) }}</p>
-          </div>
-          <span class="text-gray-300">→</span>
-          <div>
-            <p class="text-[10px] uppercase text-gray-400 font-semibold">New Market Value</p>
-            <p class="font-bold text-gray-900">{{ peso(r.new_market_value) }}</p>
-          </div>
-          <div class="pl-2 border-l border-gray-200">
-            <p class="text-[10px] uppercase text-gray-400 font-semibold">New Assessed Value</p>
-            <p class="font-bold text-emerald-700">{{ peso(r.new_assessed_value) }}</p>
-          </div>
-        </div>
-
-        <!-- Assessor Actions for Pending Reassessments -->
-        <div v-if="role === 'assessor' && r.status === 'Pending'" class="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            :disabled="isSelfCreated(r)"
-            :title="isSelfCreated(r) ? 'Separation of duties: you cannot approve a reassessment you initiated.' : 'Approve and apply reassessment'"
-            class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-semibold transition"
-            @click="approve(r)"
-          >
-            {{ isSelfCreated(r) ? 'Self-Initiated' : 'Approve & Apply' }}
-          </button>
-          <button
-            type="button"
-            class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold transition"
-            @click="reject(r)"
-          >
-            Reject
-          </button>
-        </div>
       </div>
     </div>
   </div>
@@ -367,7 +291,10 @@ const loading = ref(false)
 const submitting = ref(false)
 const showCreateForm = ref(false)
 const createError = ref('')
+const historyError = ref('')
 const reassessments = ref<Reassessment[]>([])
+const currentYear = new Date().getFullYear()
+const currentQuarter = Math.ceil((new Date().getMonth() + 1) / 3)
 
 const canCreate = computed(() => props.role === 'clerk' || props.role === 'assessor')
 const isSelfCreated = (r: Reassessment) =>
@@ -393,8 +320,8 @@ const form = reactive({
   reason_preset: reasonOptions[0],
   reason: reasonOptions[0],
   remarks: '',
-  effective_year: new Date().getFullYear(),
-  effective_quarter: 1,
+  effective_year: currentYear,
+  effective_quarter: currentQuarter,
 })
 
 const setType = (type: 'Increase' | 'Decrease') => {
@@ -455,10 +382,11 @@ const formatDate = (dateStr: string) => {
 
 const loadReassessments = async () => {
   loading.value = true
+  historyError.value = ''
   try {
     reassessments.value = await fetchReassessmentsApi(props.applicationId)
-  } catch (e) {
-    /* ignore */
+  } catch {
+    historyError.value = 'Failed to load declaration change history. Please retry.'
   } finally {
     loading.value = false
   }
@@ -496,7 +424,9 @@ const approve = async (r: Reassessment) => {
     const idx = reassessments.value.findIndex((x) => x.id === r.id)
     if (idx !== -1) reassessments.value[idx] = updated
     emit('updated')
-    alert('Reassessment approved and applied to property assessment!')
+    alert(r.effective_year > currentYear
+      ? 'Reassessment approved and scheduled for its effective tax year.'
+      : 'Reassessment approved and applied to property assessment!')
   } catch (e: any) {
     alert(e?.response?.data?.message || 'Failed to approve reassessment.')
   }

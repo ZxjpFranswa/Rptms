@@ -64,8 +64,9 @@ class BillingController extends Controller
             ->get();
 
         $allowedStatuses = [SoaStatus::Issued->value, SoaStatus::PendingApproval->value];
+        $currentYear = (int) now()->year;
 
-        $results = $tds->map(function (TaxDeclaration $td) use ($allowedStatuses) {
+        $results = $tds->map(function (TaxDeclaration $td) use ($allowedStatuses, $currentYear) {
             $app = $td->assessment?->application;
             $taxpayer = $app?->taxpayer;
             $startYear = (int) ($td->assessment?->effective_year ?? ($td->effectivity_date ? Carbon::parse($td->effectivity_date)->year : Carbon::parse($td->created_at)->year));
@@ -74,7 +75,7 @@ class BillingController extends Controller
             $totalPaid = 0.0;
             $totalBilled = 0.0;
             foreach ($td->taxBills as $b) {
-                if ($b->taxable_year < $startYear) {
+                if ($b->taxable_year < $startYear || $b->taxable_year > $currentYear) {
                     continue;
                 }
                 foreach ($b->installments as $i) {
@@ -159,8 +160,9 @@ class BillingController extends Controller
         $totalUnpaid = 0.0;
         $totalPaid = 0.0;
         $totalBilled = 0.0;
+        $currentYear = (int) now()->year;
         foreach ($taxDeclaration->taxBills as $b) {
-            if ($b->taxable_year < $startYear) {
+            if ($b->taxable_year < $startYear || $b->taxable_year > $currentYear) {
                 continue;
             }
             foreach ($b->installments as $i) {
@@ -348,7 +350,7 @@ class BillingController extends Controller
             'adjustments' => ['nullable', 'array'],
             'pay_succeeding_quarters' => ['nullable', 'boolean'],
             'target_quarter' => ['nullable', 'integer', 'min:1', 'max:4'],
-            'target_year' => ['nullable', 'integer', 'min:2020', 'max:2099'],
+            'target_year' => ['nullable', 'integer', 'min:' . now()->year, 'max:' . (now()->year + 3)],
         ]);
 
         $td = TaxDeclaration::findOrFail($data['tax_declaration_id']);
@@ -370,6 +372,22 @@ class BillingController extends Controller
             'reviewer',
             'revisionOf',
         ]);
+
+        $discountEstimate = $this->paymentService->estimateSoaDiscounts($soa);
+        foreach ($soa->items as $item) {
+            $itemEstimate = $discountEstimate['items'][$item->id] ?? [
+                'type' => null,
+                'amount' => 0.0,
+            ];
+            $item->setAttribute('estimated_discount_type', $itemEstimate['type']);
+            $item->setAttribute('estimated_discount_amount', $itemEstimate['amount']);
+        }
+
+        $soa->setAttribute('discount_estimate_date', $discountEstimate['payment_date']);
+        $soa->setAttribute('estimated_advance_discount_total', $discountEstimate['advance_discount_total']);
+        $soa->setAttribute('estimated_prompt_discount_total', $discountEstimate['prompt_discount_total']);
+        $soa->setAttribute('estimated_discount_total', $discountEstimate['total_discount']);
+        $soa->setAttribute('estimated_amount_due', $discountEstimate['estimated_amount_due']);
 
         return response()->json($soa);
     }
@@ -476,9 +494,10 @@ class BillingController extends Controller
         $td = $payment->taxDeclaration;
         if ($td) {
             $startYear = (int) ($td->assessment?->effective_year ?? ($td->effectivity_date ? Carbon::parse($td->effectivity_date)->year : Carbon::parse($td->created_at)->year));
+            $currentYear = (int) now()->year;
             $unpaidPrincipal = 0.0;
             foreach ($td->taxBills as $b) {
-                if ($b->taxable_year < $startYear) continue;
+                if ($b->taxable_year < $startYear || $b->taxable_year > $currentYear) continue;
                 foreach ($b->installments as $i) {
                     $unpaidPrincipal += (float) $i->principal_balance;
                 }
@@ -585,7 +604,7 @@ class BillingController extends Controller
         $data = $request->validate([
             'tax_declaration_id' => ['required', 'string', 'exists:tax_declarations,id'],
             'target_quarter' => ['required', 'integer', 'min:1', 'max:4'],
-            'target_year' => ['nullable', 'integer', 'min:2020', 'max:2099'],
+            'target_year' => ['nullable', 'integer', 'min:' . now()->year, 'max:' . (now()->year + 3)],
             'reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
@@ -593,6 +612,11 @@ class BillingController extends Controller
         $targetYear = !empty($data['target_year'])
             ? (int) $data['target_year']
             : ($currQ === 4 ? (int) now()->year + 1 : (int) now()->year);
+        if ($targetYear === (int) now()->year && (int) $data['target_quarter'] < $currQ) {
+            throw ValidationException::withMessages([
+                'target_quarter' => 'The target quarter must be the current quarter or a later quarter.',
+            ]);
+        }
 
         $existingPending = SoaRequest::query()
             ->where('tax_declaration_id', $data['tax_declaration_id'])
@@ -781,6 +805,7 @@ class BillingController extends Controller
     public function updateSettings(Request $request): JsonResponse
     {
         $data = $request->validate([
+            'effectiveTaxYear' => ['sometimes', 'integer', 'min:' . now()->year, 'max:2099'],
             'basicRatePct' => ['sometimes', 'numeric', 'min:0.1', 'max:10'],
             'sefRatePct' => ['sometimes', 'numeric', 'min:0.1', 'max:10'],
             'monthlyPenaltyPct' => ['sometimes', 'numeric', 'min:0', 'max:10'],
@@ -793,13 +818,31 @@ class BillingController extends Controller
             'billPrefix' => ['sometimes', 'string'],
             'billOrOrdinanceName' => ['nullable', 'string', 'max:255'],
             'changeNote' => ['nullable', 'string', 'max:1000'],
-            'changedAt' => ['nullable', 'string'],
+            'changedAt' => ['nullable', 'date'],
         ]);
 
+        $before = $this->settingsService->all();
         $updated = $this->settingsService->update($data, $request->user());
         $billDesc = $data['billOrOrdinanceName'] ?? 'Statutory Update';
         $noteDesc = $data['changeNote'] ?? 'Rates calibrated';
         $this->audit->log($request->user(), 'Updated Statutory Billing Settings', $billDesc, "Bill/Ordinance: {$billDesc} | Note: {$noteDesc}");
+
+        $rateFields = ['basicRatePct', 'sefRatePct', 'monthlyPenaltyPct', 'maxPenaltyMonths', 'advanceDiscountPct', 'promptDiscountPct'];
+        $rateChanged = collect($rateFields)->contains(
+            fn (string $field) => isset($data[$field]) && (float) $data[$field] !== (float) ($before[$field] ?? 0)
+        );
+        if ($rateChanged) {
+            $effectiveYear = (int) $updated['effectiveTaxYear'];
+            foreach ([UserRole::Treasurer, UserRole::RevenueClerk] as $role) {
+                $this->notifications->notifyRole(
+                    $role,
+                    "Billing rates changed for {$effectiveYear}",
+                    "New real-property-tax rates are " . ($effectiveYear > now()->year ? 'scheduled' : 'effective') . " for tax year {$effectiveYear}. Previous tax-year rates remain unchanged.",
+                    'billing_rates_changed',
+                    '/admin/settings'
+                );
+            }
+        }
 
         return response()->json($updated);
     }

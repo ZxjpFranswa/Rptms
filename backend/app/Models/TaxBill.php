@@ -27,6 +27,7 @@ class TaxBill extends Model
         'td_number',
         'barangay',
         'taxable_year',
+        'billing_rate_version_id',
         'assessed_value',
         'basic_rate_pct',
         'sef_rate_pct',
@@ -69,6 +70,11 @@ class TaxBill extends Model
     public function generator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'generated_by');
+    }
+
+    public function billingRateVersion(): BelongsTo
+    {
+        return $this->belongsTo(BillingRateVersion::class);
     }
 
     public function installments(): HasMany

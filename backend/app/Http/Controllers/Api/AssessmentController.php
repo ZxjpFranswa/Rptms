@@ -650,10 +650,9 @@ class AssessmentController extends Controller
      */
     public function reassessments(Application $application): JsonResponse
     {
-        $this->authorize('view', $application);
 
         $reassessments = $application->reassessments()
-            ->with(['creator:id,full_name', 'approver:id,full_name'])
+            ->with(['creator:id,full_name', 'approver:id,full_name', 'declarationChange'])
             ->orderByDesc('created_at')
             ->get();
 

@@ -28,6 +28,78 @@ export interface PropertySearchResult {
   pending_soa_request?: SoaRequestData | null
 }
 
+export interface TreasurerTaxpayerRow {
+  tax_declaration_id: string
+  taxpayer_name: string
+  taxpayer_contact: string | null
+  td_number: string
+  pin: string | null
+  arp_number: string | null
+  barangay: string
+  total_assessed_value: number
+  outstanding_principal: number
+  payment_status: 'Fully Paid' | 'Partial' | 'Unpaid'
+  active_soa: {
+    soa_no: string
+    status: 'PendingApproval' | 'Issued'
+    total_amount_due: number
+  } | null
+}
+
+export interface TreasurerTaxpayerDetails {
+  property: {
+    tax_declaration_id: string
+    owner_name: string
+    td_number: string
+    barangay: string
+    pin: string | null
+    arp_number: string | null
+    total_assessed_value: number
+    taxpayer_name: string
+    taxpayer_contact: string | null
+    taxpayer_email: string | null
+  }
+  bills: Array<{
+    bill_no: string
+    taxable_year: number
+    is_future_year: boolean
+    total_tax: number
+    status: 'Unpaid' | 'Partial' | 'Paid'
+    installments: Array<{
+      quarter: number
+      due_date: string | null
+      basic_due: number
+      sef_due: number
+      basic_paid: number
+      sef_paid: number
+      principal_balance: number
+      status: 'Unpaid' | 'Partial' | 'Paid'
+    }>
+  }>
+  statements: Array<{
+    soa_no: string
+    status: string
+    total_principal: number
+    total_penalty: number
+    total_amount_due: number
+    created_at: string | null
+    remarks: string | null
+    review_remarks: string | null
+  }>
+  payments: Array<{
+    or_number: string
+    payment_date: string | null
+    amount_paid: number
+    payment_method: string
+    status: string
+    allocations: Array<{
+      taxable_year: number
+      quarter: number
+      total_amount: number
+    }>
+  }>
+}
+
 export interface TaxBillInstallmentData {
   id: string
   quarter: number
@@ -74,6 +146,8 @@ export interface SoaItemData {
   penalty_rate_pct: number
   computed_penalty: number
   penalty_amount: number
+  estimated_discount_type?: 'Advance' | 'Prompt' | null
+  estimated_discount_amount?: number
   adjustment_reason?: string | null
 }
 
@@ -94,6 +168,11 @@ export interface StatementOfAccountData {
   computed_penalty: number
   total_penalty: number
   total_amount_due: number
+  discount_estimate_date?: string
+  estimated_advance_discount_total?: number
+  estimated_prompt_discount_total?: number
+  estimated_discount_total?: number
+  estimated_amount_due?: number
   has_penalty: boolean
   status: 'PendingApproval' | 'Issued' | 'Denied' | 'Superseded' | 'Settled'
   remarks?: string | null
@@ -208,20 +287,22 @@ export interface PaymentCorrectionRequestData {
 }
 
 export interface StatutoryRateRevision {
-  billOrOrdinanceName: string
-  changeNote: string
-  changedAt: string
-  changedBy: string
+  effectiveTaxYear: number
+  status: string
+  billOrOrdinanceName: string | null
+  changeNote: string | null
+  changedAt: string | null
+  changedBy: string | null
   basicRatePct: number
   sefRatePct: number
   monthlyPenaltyPct: number
   maxPenaltyMonths: number
   advanceDiscountPct: number
   promptDiscountPct: number
-  recordedAt?: string
 }
 
 export interface BillingSettingsData {
+  effectiveTaxYear: number
   basicRatePct: number
   sefRatePct: number
   monthlyPenaltyPct: number
@@ -282,6 +363,29 @@ export interface SoaRequestData {
   }
 }
 
+export interface AdvancePaymentEstimate {
+  tax_declaration_id: string
+  td_number: string
+  as_of_date: string
+  current_year: number
+  target_year: number
+  target_quarter: number
+  advance_years: number[]
+  overdue_balance: number
+  gross_total: number
+  discount_total: number
+  total_payable: number
+  years: Array<{
+    taxable_year: number
+    status: 'Overdue' | 'Current' | 'Advance'
+    through_quarter: number
+    principal: number
+    penalty: number
+    discount: number
+    total: number
+  }>
+}
+
 // ================= API CALLS =================
 
 export async function searchPropertiesForBilling(query: string): Promise<PropertySearchResult[]> {
@@ -334,6 +438,28 @@ export async function fetchSoas(params?: {
   per_page?: number
 }): Promise<{ data: StatementOfAccountData[]; total: number; current_page: number }> {
   const { data } = await useApi().get('/billing/soas', { params })
+  return data
+}
+
+export async function fetchTreasurerTaxpayers(params?: {
+  q?: string
+  page?: number
+  per_page?: number
+}): Promise<{
+  data: TreasurerTaxpayerRow[]
+  current_page: number
+  last_page: number
+  per_page: number
+  total: number
+}> {
+  const { data } = await useApi().get('/treasurer/taxpayers', { params })
+  return data
+}
+
+export async function fetchTreasurerTaxpayerDetails(
+  taxDeclarationId: string,
+): Promise<TreasurerTaxpayerDetails> {
+  const { data } = await useApi().get(`/treasurer/taxpayers/${taxDeclarationId}`)
   return data
 }
 
@@ -559,9 +685,22 @@ export async function updateBillingSettingsApi(
 export async function fetchMyDues(): Promise<{
   taxpayer: any
   total_outstanding: number
+  total_outstanding_before_discounts: number
+  estimated_discount_total: number
   properties: any[]
 }> {
   const { data } = await useApi().get('/portal/dues')
+  return data
+}
+
+export async function fetchAdvancePaymentEstimate(
+  taxDeclarationId: string,
+  targetYear: number,
+  targetQuarter: number,
+): Promise<AdvancePaymentEstimate> {
+  const { data } = await useApi().get<AdvancePaymentEstimate>(`/portal/advance-estimate/${taxDeclarationId}`, {
+    params: { target_year: targetYear, target_quarter: targetQuarter },
+  })
   return data
 }
 

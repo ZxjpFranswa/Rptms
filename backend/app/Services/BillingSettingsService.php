@@ -3,8 +3,11 @@
 namespace App\Services;
 
 use App\Models\Setting;
+use App\Models\BillingRateVersion;
 use App\Models\User;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class BillingSettingsService
 {
@@ -13,13 +16,34 @@ class BillingSettingsService
     public function all(): array
     {
         $setting = Setting::query()->find(self::KEY);
-        return array_merge($this->defaults(), $setting?->value ?? []);
+        $config = array_merge($this->defaults(), $setting?->value ?? []);
+        $versions = BillingRateVersion::query()
+            ->with('changer:id,full_name')
+            ->orderByDesc('effective_year')
+            ->orderByDesc('created_at')
+            ->limit(50)
+            ->get();
+
+        if ($versions->isNotEmpty()) {
+            $config['changeHistory'] = $versions->map(fn (BillingRateVersion $version) => $this->toHistoryEntry($version))->all();
+        }
+
+        $config['effectiveTaxYear'] = (int) ($config['effectiveTaxYear'] ?? now()->year);
+
+        return $config;
     }
 
     public function update(array $payload, ?User $user = null): array
     {
         $current = $this->all();
         $history = $current['changeHistory'] ?? [];
+        $effectiveYear = (int) ($payload['effectiveTaxYear'] ?? $current['effectiveTaxYear'] ?? now()->year);
+
+        if ($effectiveYear < now()->year) {
+            throw ValidationException::withMessages([
+                'effectiveTaxYear' => 'Billing rate changes can only take effect in the current or a future tax year.',
+            ]);
+        }
 
         $hasRateChange = (isset($payload['basicRatePct']) && (float) $payload['basicRatePct'] !== (float) ($current['basicRatePct'] ?? 0))
             || (isset($payload['sefRatePct']) && (float) $payload['sefRatePct'] !== (float) ($current['sefRatePct'] ?? 0))
@@ -58,11 +82,97 @@ class BillingSettingsService
         $payload['changeNote'] = $note;
         $payload['changedAt'] = $changedAt;
         $payload['changedBy'] = $changedBy;
+        $payload['effectiveTaxYear'] = $effectiveYear;
 
         $merged = array_merge($current, $payload);
-        Setting::query()->updateOrCreate(['key' => self::KEY], ['value' => $merged]);
+        DB::transaction(function () use ($merged, $effectiveYear, $hasRateChange, $user) {
+            Setting::query()->updateOrCreate(['key' => self::KEY], ['value' => $merged]);
+
+            if ($hasRateChange) {
+                BillingRateVersion::query()->create([
+                    'effective_year' => $effectiveYear,
+                    'basic_rate_pct' => (float) $merged['basicRatePct'],
+                    'sef_rate_pct' => (float) $merged['sefRatePct'],
+                    'monthly_penalty_pct' => (float) $merged['monthlyPenaltyPct'],
+                    'max_penalty_months' => (int) $merged['maxPenaltyMonths'],
+                    'advance_discount_pct' => (float) $merged['advanceDiscountPct'],
+                    'prompt_discount_pct' => (float) $merged['promptDiscountPct'],
+                    'ordinance_name' => $merged['billOrOrdinanceName'] ?? null,
+                    'change_note' => $merged['changeNote'] ?? null,
+                    'status' => $effectiveYear > now()->year ? 'Scheduled' : 'Active',
+                    'changed_by' => $user?->id,
+                    'applied_at' => $effectiveYear <= now()->year ? now() : null,
+                ]);
+            }
+        });
+
+        $merged['changeHistory'] = BillingRateVersion::query()
+            ->with('changer:id,full_name')
+            ->orderByDesc('effective_year')
+            ->orderByDesc('created_at')
+            ->limit(50)
+            ->get()
+            ->map(fn (BillingRateVersion $version) => $this->toHistoryEntry($version))
+            ->all();
 
         return $merged;
+    }
+
+    public function forTaxYear(int $year): array
+    {
+        $version = $this->versionForTaxYear($year);
+
+        if (! $version) {
+            return $this->all();
+        }
+
+        return array_merge($this->all(), [
+            'effectiveTaxYear' => (int) $version->effective_year,
+            'basicRatePct' => (float) $version->basic_rate_pct,
+            'sefRatePct' => (float) $version->sef_rate_pct,
+            'monthlyPenaltyPct' => (float) $version->monthly_penalty_pct,
+            'maxPenaltyMonths' => (int) $version->max_penalty_months,
+            'advanceDiscountPct' => (float) $version->advance_discount_pct,
+            'promptDiscountPct' => (float) $version->prompt_discount_pct,
+            'billOrOrdinanceName' => $version->ordinance_name,
+            'changeNote' => $version->change_note,
+        ]);
+    }
+
+    public function versionForTaxYear(int $year): ?BillingRateVersion
+    {
+        $version = BillingRateVersion::query()
+            ->where('effective_year', '<=', $year)
+            ->orderByDesc('effective_year')
+            ->orderByDesc('created_at')
+            ->first();
+
+        return $version ?? BillingRateVersion::query()
+                ->orderBy('effective_year')
+                ->orderBy('created_at')
+                ->first();
+    }
+
+    private function toHistoryEntry(BillingRateVersion $version): array
+    {
+        $status = (int) $version->effective_year < now()->year
+            ? 'Historical'
+            : ((int) $version->effective_year > now()->year ? 'Scheduled' : 'Active');
+
+        return [
+            'effectiveTaxYear' => (int) $version->effective_year,
+            'basicRatePct' => (float) $version->basic_rate_pct,
+            'sefRatePct' => (float) $version->sef_rate_pct,
+            'monthlyPenaltyPct' => (float) $version->monthly_penalty_pct,
+            'maxPenaltyMonths' => (int) $version->max_penalty_months,
+            'advanceDiscountPct' => (float) $version->advance_discount_pct,
+            'promptDiscountPct' => (float) $version->prompt_discount_pct,
+            'billOrOrdinanceName' => $version->ordinance_name,
+            'changeNote' => $version->change_note,
+            'status' => $status,
+            'changedBy' => $version->changer?->full_name,
+            'changedAt' => $version->created_at?->toDateString(),
+        ];
     }
 
     public function defaults(): array
@@ -87,6 +197,7 @@ class BillingSettingsService
             'billOrOrdinanceName' => 'Local Government Code of 1991 (R.A. 7160)',
             'changeNote' => 'Statutory basic RPT & SEF rates established pursuant to RA 7160 Sections 233 and 235.',
             'changedAt' => '2026-01-01',
+            'effectiveTaxYear' => (int) now()->year,
             'changedBy' => 'Municipal Assessor / Sangguniang Bayan',
             'changeHistory' => [],
         ];

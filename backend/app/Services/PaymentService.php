@@ -46,10 +46,6 @@ class PaymentService
 
         $payDate = $paymentDate ? Carbon::parse($paymentDate) : now();
 
-        $config = $this->settings->all();
-        $advancePct = (float) $config['advanceDiscountPct'];
-        $promptPct = (float) $config['promptDiscountPct'];
-
         // Retrieve items and their installments
         $items = $soa->items()->with('installment.taxBill')->get();
 
@@ -70,23 +66,13 @@ class PaymentService
             $grossItemDue = round($princBal + $penaltyDue, 2);
             $totalGrossDue += $grossItemDue;
 
-            // Check discount eligibility on remaining principal (if no penalties and paid on/before due date)
-            $discountInfo = [
-                'eligible' => false,
-                'type' => null,
-                'discount_amount' => 0.0,
-            ];
-
-            if ($penaltyDue <= 0.001 && $princBal > 0) {
-                $discountInfo = $this->calculator->evaluateDiscount(
-                    $inst->taxBill->taxable_year,
-                    $inst->due_date,
-                    $princBal,
-                    $payDate,
-                    $advancePct,
-                    $promptPct
-                );
-            }
+            $discountInfo = $this->discountForInstallment(
+                (int) $inst->taxBill->taxable_year,
+                $inst->due_date,
+                $princBal,
+                $penaltyDue,
+                $payDate
+            );
 
             $itemDiscount = (float) $discountInfo['discount_amount'];
             // Net cash needed to settle this installment
@@ -148,10 +134,11 @@ class PaymentService
         // Calculate overall property balance remaining
         $td = TaxDeclaration::with('taxBills.installments')->find($soa->tax_declaration_id);
         $startYear = (int) ($td?->assessment?->effective_year ?? ($td?->effectivity_date ? Carbon::parse($td->effectivity_date)->year : Carbon::parse($td->created_at)->year));
+        $currentYear = (int) now()->year;
         $totalPropertyPrincipal = 0.0;
         if ($td) {
             foreach ($td->taxBills as $b) {
-                if ($b->taxable_year < $startYear) continue;
+                if ($b->taxable_year < $startYear || $b->taxable_year > $currentYear) continue;
                 foreach ($b->installments as $i) {
                     $totalPropertyPrincipal += (float) $i->principal_balance;
                 }
@@ -181,6 +168,52 @@ class PaymentService
             'property_balance_after' => round($remainingPropertyPrincipal, 2),
             'is_full_payment' => $soaBalanceAfter <= 0.001,
             'allocations' => $allocations,
+        ];
+    }
+
+    /**
+     * Estimate discounts visible on an SOA without requiring it to be approved.
+     */
+    public function estimateSoaDiscounts(StatementOfAccount $soa, ?string $paymentDate = null): array
+    {
+        $payDate = $paymentDate ? Carbon::parse($paymentDate) : now();
+        $advanceDiscount = 0.0;
+        $promptDiscount = 0.0;
+        $items = [];
+
+        foreach ($soa->items as $item) {
+            $discount = $this->discountForInstallment(
+                (int) $item->taxable_year,
+                $item->due_date,
+                (float) $item->principal_balance,
+                (float) $item->penalty_amount,
+                $payDate
+            );
+            $amount = round((float) ($discount['discount_amount'] ?? 0), 2);
+
+            if ($discount['type'] === 'Advance') {
+                $advanceDiscount += $amount;
+            } elseif ($discount['type'] === 'Prompt') {
+                $promptDiscount += $amount;
+            }
+
+            $items[$item->id] = [
+                'type' => $discount['type'],
+                'amount' => $amount,
+            ];
+        }
+
+        $advanceDiscount = round($advanceDiscount, 2);
+        $promptDiscount = round($promptDiscount, 2);
+        $totalDiscount = round($advanceDiscount + $promptDiscount, 2);
+
+        return [
+            'payment_date' => $payDate->toDateString(),
+            'advance_discount_total' => $advanceDiscount,
+            'prompt_discount_total' => $promptDiscount,
+            'total_discount' => $totalDiscount,
+            'estimated_amount_due' => max(0.0, round((float) $soa->total_amount_due - $totalDiscount, 2)),
+            'items' => $items,
         ];
     }
 
@@ -279,10 +312,11 @@ class PaymentService
             // Calculate actual remaining balance across all active installments for this Tax Declaration
             $td = TaxDeclaration::with('taxBills.installments')->find($soa->tax_declaration_id);
             $startYear = (int) ($td?->assessment?->effective_year ?? ($td?->effectivity_date ? Carbon::parse($td->effectivity_date)->year : Carbon::parse($td->created_at)->year));
+            $currentYear = (int) now()->year;
             $remainingPropertyBalance = 0.0;
             if ($td) {
                 foreach ($td->taxBills as $b) {
-                    if ($b->taxable_year < $startYear) continue;
+                    if ($b->taxable_year < $startYear || $b->taxable_year > $currentYear) continue;
                     foreach ($b->installments as $i) {
                         $remainingPropertyBalance += (float) $i->principal_balance;
                     }
@@ -491,5 +525,33 @@ class PaymentService
                 Log::warning("Failed to send payment email notification: {$e->getMessage()}");
             }
         }
+    }
+
+    private function discountForInstallment(
+        int $taxableYear,
+        \DateTimeInterface|string $dueDate,
+        float $principalBalance,
+        float $penaltyDue,
+        Carbon $paymentDate
+    ): array {
+        if ($penaltyDue > 0.001 || $principalBalance <= 0) {
+            return [
+                'eligible' => false,
+                'type' => null,
+                'rate_pct' => 0.0,
+                'discount_amount' => 0.0,
+            ];
+        }
+
+        $taxYearConfig = $this->settings->forTaxYear($taxableYear);
+
+        return $this->calculator->evaluateDiscount(
+            $taxableYear,
+            $dueDate,
+            $principalBalance,
+            $paymentDate,
+            (float) $taxYearConfig['advanceDiscountPct'],
+            (float) $taxYearConfig['promptDiscountPct']
+        );
     }
 }

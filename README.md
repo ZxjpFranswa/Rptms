@@ -22,6 +22,7 @@ The goal is to improve efficiency, accuracy, and accessibility of property data 
 ```bash
 git clone https://github.com/rptms---pm.git
 cd rptms---pm
+```
 
 2. Backend Setup (Laravel)
 cd backend
@@ -41,6 +42,12 @@ php artisan migrate
 
 5. Start Backend Server
 php artisan serve
+
+### Automatic Annual Tax Bills
+
+Missing annual bills for active taxable properties are checked daily at 12:15 a.m. Asia/Manila. This creates bills only; it does not issue SOAs or record payments. The Laravel scheduler must be running: use `php artisan schedule:work` in a separate local terminal, or configure the production task scheduler to run `php artisan schedule:run` every minute.
+
+Set `DEMO_USERS_PASSWORD` in the backend environment before running the demo user seeder.
 
 6. Frontend Setup (Vue)
 cd frontend

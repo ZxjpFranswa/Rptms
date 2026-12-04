@@ -16,6 +16,16 @@
       </div>
     </div>
 
+    <BillingRoleProcess
+      title="Cashier process"
+      :steps="[
+        'Select and verify the taxpayer and property',
+        'Confirm the Treasurer-approved SOA and amount due',
+        'Enter tender and review the payment allocation',
+        'Record payment and issue the official receipt',
+      ]"
+    />
+
     <!-- Step 1: Search & Select Taxpayer / Property -->
     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
@@ -347,6 +357,7 @@
               A request for an advance statement of account was submitted to the Revenue Clerk.
               <span v-if="pendingSoaRequest.reason" class="font-medium"> Reason: "{{ pendingSoaRequest.reason }}"</span>
             </p>
+            <BillingWorkflowProgress class="mt-3" status="RequestPending" />
           </div>
         </div>
         <button
@@ -375,6 +386,7 @@
           <p class="text-xs text-primary-700 mt-1">
             As-of: {{ formatDate(activeSoa.as_of_date) }} | Valid until: {{ formatDate(activeSoa.valid_until) }}
           </p>
+          <BillingWorkflowProgress class="mt-3 max-w-xl" :status="activeSoa.status" />
         </div>
 
         <div class="flex items-center gap-3 text-right">
@@ -397,7 +409,7 @@
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
             </svg>
-            {{ currentQuarterNum === 4 ? `Advance Payment (Year ${nextYearNum})` : 'Pay Succeeding Quarters' }}
+            Advance Payment (up to 3 future years)
           </button>
         </div>
       </div>
@@ -411,6 +423,7 @@
           The Revenue Clerk has generated this Statement of Account (Total Due: ₱{{ formatCurrency(pendingTreasurerSoa.total_amount_due) }}).
           It includes late penalties and must be approved by the Municipal Treasurer before payment can be accepted.
         </p>
+        <BillingWorkflowProgress class="mt-3 max-w-xl" :status="pendingTreasurerSoa.status" />
       </div>
 
       <!-- No Active SOA Alert -->
@@ -419,23 +432,14 @@
           <p class="font-bold">No Active Statement of Account Found</p>
           <p class="mt-0.5">Payments must be processed against an Issued Statement of Account.</p>
         </div>
-        <div class="flex items-center gap-2">
-          <button
-            v-if="!pendingSoaRequest"
-            type="button"
-            @click="openRequestModal"
-            class="px-3.5 py-2 bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-bold rounded-lg shadow-sm flex-shrink-0"
-          >
-            {{ currentQuarterNum === 4 ? `Request Advance SOA (${nextYearNum})` : 'Request Succeeding Quarters' }}
-          </button>
-          <button
-            @click="generateQuickSoa"
-            :disabled="creatingSoa"
-            class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg shadow-sm disabled:opacity-50 flex-shrink-0"
-          >
-            {{ creatingSoa ? 'Generating...' : 'Generate SOA Now' }}
-          </button>
-        </div>
+        <button
+          v-if="!pendingSoaRequest"
+          type="button"
+          @click="openRequestModal"
+          class="px-3.5 py-2 bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 font-bold rounded-lg shadow-sm flex-shrink-0"
+        >
+          Request Advance SOA
+        </button>
       </div>
     </div>
 
@@ -451,10 +455,11 @@
         <div>
           <label class="block text-xs font-semibold text-gray-700 mb-1">Payor Name *</label>
           <input
-            v-model="payorName"
+            :value="payorName"
             type="text"
             required
-            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:outline-none"
+            readonly
+            class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-gray-50 text-gray-700 cursor-not-allowed"
           />
         </div>
 
@@ -463,32 +468,18 @@
             <label class="block text-xs font-semibold text-gray-700 mb-1">Payment Date *</label>
             <input
               v-model="paymentDate"
-              @change="triggerPreview"
               type="date"
-              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:outline-none"
+              disabled
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-gray-100 text-gray-500 cursor-not-allowed"
             />
           </div>
           <div>
             <label class="block text-xs font-semibold text-gray-700 mb-1">Payment Method *</label>
-            <select
-              v-model="paymentMethod"
-              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:outline-none"
-            >
-              <option value="Cash">Cash</option>
-              <option value="Check">Check</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Check Details if Check -->
-        <div v-if="paymentMethod === 'Check'" class="space-y-3 p-3 bg-gray-50 border border-gray-200 rounded-lg text-xs">
-          <div>
-            <label class="block font-semibold text-gray-700 mb-1">Check Number / Reference *</label>
             <input
-              v-model="checkReference"
+              value="Cash"
               type="text"
-              placeholder="e.g. LBP-CHK-981244"
-              class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:outline-none bg-white"
+              readonly
+              class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-gray-50 text-gray-700 cursor-not-allowed"
             />
           </div>
         </div>
@@ -501,11 +492,11 @@
           <div class="relative">
             <span class="absolute left-3 top-2.5 text-gray-500 font-bold text-lg">₱</span>
             <input
-              v-model.number="amountTendered"
-              @input="debouncePreview"
-              type="number"
-              step="0.01"
-              min="1"
+              :value="amountTenderedInput"
+              @input="onTenderAmountInput"
+              @blur="formatTenderAmount"
+              type="text"
+              inputmode="decimal"
               placeholder="0.00"
               class="w-full pl-8 pr-4 py-2.5 text-lg font-bold font-mono text-gray-900 border border-gray-300 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none"
             />
@@ -527,7 +518,7 @@
               type="button"
               class="px-2.5 py-1 text-xs bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-medium"
             >
-              ₱{{ amt }}
+              ₱{{ formatCurrency(amt) }}
             </button>
           </div>
         </div>
@@ -678,10 +669,10 @@
         <div class="flex items-center justify-between border-b border-gray-100 pb-3">
           <div>
             <h3 class="text-lg font-bold text-gray-900">
-              {{ currentQuarterNum === 4 ? `Request Advance Payment SOA (${nextYearNum})` : 'Request Succeeding Quarters SOA' }}
+              Request Advance Payment SOA
             </h3>
             <p class="text-xs text-gray-500 mt-0.5">
-              {{ currentQuarterNum === 4 ? `Submit advance payment statement request for Tax Year ${nextYearNum} to Revenue Clerk` : 'Submit advance payment statement request to Revenue Clerk' }}
+              Choose a year and quarter through which to pay; coverage is limited to three future tax years.
             </p>
           </div>
           <button @click="showRequestModal = false" class="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
@@ -707,7 +698,7 @@
             <span>📅</span> Current Assessment Period: Q4 {{ currentYearNum }} (Last Quarter of the Year)
           </div>
           <p class="mt-1 text-blue-800">
-            All quarters for the current year ({{ currentYearNum }}) are already active or due. Advance payment will be assessed for <strong>Tax Year {{ nextYearNum }}</strong> (eligible for statutory 20% Advance Payment Discount if settled before Jan 1).
+            Select any target year up to {{ currentYearNum + 3 }} and the quarter to include. Overdue and current-year balances are included in the requested SOA.
           </p>
         </div>
 
@@ -715,11 +706,15 @@
           <div>
             <label class="block text-xs font-bold text-gray-700 mb-1">Target Tax Year</label>
             <div class="flex items-center gap-2">
-              <span class="px-3 py-1.5 bg-gray-100 border border-gray-300 rounded-lg text-sm font-bold text-gray-800">
-                Taxable Year {{ requestYear }}
-              </span>
+              <select
+                v-model.number="requestYear"
+                @change="onRequestYearChange"
+                class="px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-sm font-bold text-gray-800"
+              >
+                <option v-for="year in advanceRequestYears" :key="year" :value="year">{{ year }}</option>
+              </select>
               <span v-if="requestYear > currentYearNum" class="text-xs text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                Advance Billing Year
+                Advance payment
               </span>
             </div>
           </div>
@@ -730,20 +725,17 @@
               v-model.number="requestQuarter"
               class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary-500 focus:outline-none"
             >
-              <template v-if="requestYear > currentYearNum">
-                <option :value="4">Full Year {{ requestYear }} (All 4 Quarters / Q1 to Q4) - 20% Advance Discount Eligible</option>
-                <option :value="1">1st Quarter only ({{ requestYear }} Q1)</option>
-                <option :value="2">Up to 2nd Quarter ({{ requestYear }} Q1 & Q2)</option>
-                <option :value="3">Up to 3rd Quarter ({{ requestYear }} Q1 to Q3)</option>
-              </template>
-              <template v-else>
-                <option v-if="currentQuarterNum < 2" :value="2">Up to 2nd Quarter (Q1 & Q2)</option>
-                <option v-if="currentQuarterNum < 3" :value="3">Up to 3rd Quarter (Q1, Q2 & Q3)</option>
-                <option :value="4">Full Year {{ requestYear }} (All 4 Quarters / Q1 to Q4)</option>
-              </template>
+              <option
+                v-for="quarter in [1, 2, 3, 4]"
+                :key="quarter"
+                :value="quarter"
+                :disabled="requestYear === currentYearNum && quarter < currentQuarterNum"
+              >
+                Through Q{{ quarter }} {{ requestYear }}{{ quarter === 4 ? ' (Full Year)' : '' }}
+              </option>
             </select>
             <p class="text-[11px] text-gray-500 mt-1">
-              {{ requestYear > currentYearNum ? `Select how many quarters of Tax Year ${requestYear} to bill in advance.` : 'Select which succeeding quarter the taxpayer wishes to pay in advance.' }}
+              Select the final year and quarter to include. Overdue and current-year balances are included; advance coverage is limited to three future tax years.
             </p>
           </div>
 
@@ -794,7 +786,6 @@ import {
   searchPropertiesForBilling,
   previewPaymentApi,
   recordPaymentApi,
-  createSoaApi,
   fetchPropertyDues,
   createSoaRequestApi,
   type PropertySearchResult,
@@ -805,6 +796,8 @@ import {
 } from '@/services/billingApi'
 import OfficialReceiptModal from '@/components/billing/OfficialReceiptModal.vue'
 import SoaDocumentModal from '@/components/billing/SoaDocumentModal.vue'
+import BillingWorkflowProgress from '@/components/billing/BillingWorkflowProgress.vue'
+import BillingRoleProcess from '@/components/billing/BillingRoleProcess.vue'
 import { magaraoBarangays } from '@/constants/assessment'
 
 const searchQuery = ref('')
@@ -871,12 +864,11 @@ onMounted(() => {
 const selectedProperty = ref<PropertySearchResult | null>(null)
 const activeSoa = ref<StatementOfAccountData | null>(null)
 const pendingTreasurerSoa = ref<StatementOfAccountData | null>(null)
-const creatingSoa = ref(false)
-
 // Current calendar dates for quarter/advance calculation
 const currentQuarterNum = Math.ceil((new Date().getMonth() + 1) / 3)
 const currentYearNum = new Date().getFullYear()
 const nextYearNum = currentYearNum + 1
+const advanceRequestYears = [0, 1, 2, 3].map(offset => currentYearNum + offset)
 
 // Succeeding Quarters SOA Request State
 const pendingSoaRequest = ref<SoaRequestData | null>(null)
@@ -888,12 +880,67 @@ const submittingRequest = ref(false)
 const requestError = ref('')
 const checkingRequestStatus = ref(false)
 
+const onRequestYearChange = () => {
+  if (requestYear.value === currentYearNum && requestQuarter.value < currentQuarterNum) {
+    requestQuarter.value = currentQuarterNum
+  }
+}
+
 const payorName = ref('')
 const paymentDate = ref(new Date().toISOString().split('T')[0])
-const paymentMethod = ref<'Cash' | 'Check'>('Cash')
-const checkReference = ref('')
+const paymentMethod = 'Cash' as const
 const remarks = ref('')
 const amountTendered = ref<number | null>(null)
+const amountTenderedInput = ref('')
+
+const formatTenderAmountText = (value: string) => {
+  const cleaned = value.replace(/[^\d.]/g, '')
+  const decimalIndex = cleaned.indexOf('.')
+  const integerPart = (decimalIndex === -1 ? cleaned : cleaned.slice(0, decimalIndex))
+    .replace(/^0+(?=\d)/, '')
+  const decimalPart = decimalIndex === -1
+    ? null
+    : cleaned.slice(decimalIndex + 1).replace(/\./g, '').slice(0, 2)
+  const groupedInteger = integerPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+
+  if (decimalPart === null) return groupedInteger
+  return `${groupedInteger || '0'}.${decimalPart}`
+}
+
+const setTenderAmount = (value: number | null) => {
+  amountTendered.value = value
+  amountTenderedInput.value = value === null ? '' : formatTenderAmountText(String(value))
+}
+
+const onTenderAmountInput = (event: Event) => {
+  const input = event.target as HTMLInputElement
+  const cursorPosition = input.selectionStart ?? input.value.length
+  const charactersBeforeCursor = input.value.slice(0, cursorPosition).replace(/,/g, '').length
+  const formatted = formatTenderAmountText(input.value)
+  input.value = formatted
+  amountTenderedInput.value = formatted
+
+  const parsedAmount = Number(formatted.replace(/,/g, ''))
+  amountTendered.value = formatted && Number.isFinite(parsedAmount) ? parsedAmount : null
+
+  let nextCursorPosition = 0
+  let countedCharacters = 0
+  while (nextCursorPosition < formatted.length && countedCharacters < charactersBeforeCursor) {
+    if (formatted[nextCursorPosition] !== ',') countedCharacters += 1
+    nextCursorPosition += 1
+  }
+  input.setSelectionRange(nextCursorPosition, nextCursorPosition)
+  debouncePreview()
+}
+
+const formatTenderAmount = () => {
+  amountTenderedInput.value = amountTendered.value === null
+    ? ''
+    : new Intl.NumberFormat('en-PH', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amountTendered.value)
+}
 
 const previewData = ref<PaymentPreviewData | null>(null)
 const previewLoading = ref(false)
@@ -911,8 +958,7 @@ const canProcessPayment = computed(() => {
     activeSoa.value &&
     activeSoa.value.status === 'Issued' &&
     payorName.value.trim().length > 0 &&
-    Number(amountTendered.value || 0) > 0 &&
-    (paymentMethod.value !== 'Check' || checkReference.value.trim().length > 0)
+    Number(amountTendered.value || 0) > 0
   )
 })
 
@@ -950,11 +996,11 @@ const selectProperty = async (prop: PropertySearchResult) => {
     }
     if (dues.active_soa && dues.active_soa.status === 'Issued') {
       activeSoa.value = dues.active_soa
-      amountTendered.value = activeSoa.value.total_amount_due
+      setTenderAmount(activeSoa.value.total_amount_due)
       await triggerPreview()
     } else {
       activeSoa.value = null
-      amountTendered.value = null
+      setTenderAmount(null)
       previewData.value = null
     }
   } catch (err) {
@@ -969,7 +1015,7 @@ const clearSelectedProperty = () => {
   pendingSoaRequest.value = null
   previewData.value = null
   searchQuery.value = ''
-  amountTendered.value = null
+  setTenderAmount(null)
   loadAlphabeticalTaxpayers()
 }
 
@@ -977,7 +1023,7 @@ const openRequestModal = () => {
   requestYear.value = currentQuarterNum === 4 ? nextYearNum : currentYearNum
   requestQuarter.value = 4
   requestReason.value = currentQuarterNum === 4
-    ? `Taxpayer requested full-year advance payment for Tax Year ${nextYearNum} at collection desk`
+    ? `Taxpayer requested advance payment through Tax Year ${nextYearNum} Q4 at collection desk`
     : 'Taxpayer wishes to pay succeeding quarters in advance at collection desk'
   requestError.value = ''
   showRequestModal.value = true
@@ -1022,7 +1068,7 @@ const checkSoaRequestStatus = async () => {
     }
     if (dues.active_soa && dues.active_soa.status === 'Issued') {
       activeSoa.value = dues.active_soa
-      amountTendered.value = activeSoa.value.total_amount_due
+      setTenderAmount(activeSoa.value.total_amount_due)
       await triggerPreview()
     }
     await loadAlphabeticalTaxpayers()
@@ -1030,31 +1076,6 @@ const checkSoaRequestStatus = async () => {
     console.error('Failed to refresh dues:', err)
   } finally {
     checkingRequestStatus.value = false
-  }
-}
-
-const generateQuickSoa = async () => {
-  if (!selectedProperty.value) return
-  creatingSoa.value = true
-  try {
-    const created = await createSoaApi({
-      tax_declaration_id: selectedProperty.value.tax_declaration_id,
-      as_of_date: paymentDate.value,
-    })
-    if (created.status === 'Issued') {
-      activeSoa.value = created
-      amountTendered.value = created.total_amount_due
-      await triggerPreview()
-    } else {
-      activeSoa.value = null
-      amountTendered.value = null
-      previewData.value = null
-      alert('This Statement of Account requires Treasurer review before payments can be collected.')
-    }
-  } catch (err: any) {
-    alert(err?.response?.data?.message || 'Failed to generate SOA')
-  } finally {
-    creatingSoa.value = false
   }
 }
 
@@ -1067,12 +1088,12 @@ const debouncePreview = () => {
 }
 
 const setTender = (amt: number) => {
-  amountTendered.value = amt
+  setTenderAmount(amt)
   triggerPreview()
 }
 
 const setTenderExact = (amt: number) => {
-  amountTendered.value = amt
+  setTenderAmount(amt)
   triggerPreview()
 }
 
@@ -1102,8 +1123,7 @@ const processPayment = async () => {
     const payment = await recordPaymentApi(activeSoa.value.id, {
       payor_name: payorName.value.trim() || undefined,
       amount_tendered: Number(amountTendered.value),
-      payment_method: paymentMethod.value,
-      reference_no: paymentMethod.value === 'Check' ? checkReference.value : undefined,
+      payment_method: paymentMethod,
       remarks: remarks.value || undefined,
       payment_date: paymentDate.value,
     })

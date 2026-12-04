@@ -1,8 +1,8 @@
 <template>
-  <div v-if="visible" class="fixed inset-0 z-50 overflow-y-auto bg-black/60 flex items-center justify-center p-4">
+  <div v-if="visible" class="fixed inset-0 z-50 overflow-y-auto bg-black/60 flex items-center justify-center p-2 sm:p-4">
     <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[92vh]">
       <!-- Modal Header (Non-printable) -->
-      <div class="px-6 py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between print:hidden">
+      <div class="px-4 sm:px-6 py-3 sm:py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-3 print:hidden">
         <div class="flex items-center gap-2">
           <div class="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
             OR
@@ -38,8 +38,12 @@
         </div>
       </div>
 
+      <div v-if="receipt?.status === 'Posted'" class="px-3 sm:px-6 py-3 bg-emerald-50 border-b border-emerald-100 print:hidden">
+        <BillingWorkflowProgress status="Settled" />
+      </div>
+
       <!-- Loading State -->
-      <div v-if="loading" class="p-16 text-center text-gray-500">
+      <div v-if="loading" class="p-8 sm:p-16 text-center text-gray-500">
         <svg class="animate-spin h-8 w-8 mx-auto text-primary-600 mb-3" fill="none" viewBox="0 0 24 24">
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
           <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
@@ -49,7 +53,7 @@
       </div>
 
       <!-- Error / Empty State -->
-      <div v-else-if="!receipt" class="p-16 text-center text-gray-500">
+      <div v-else-if="!receipt" class="p-8 sm:p-16 text-center text-gray-500">
         <svg class="w-12 h-12 mx-auto text-gray-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
         </svg>
@@ -58,7 +62,7 @@
       </div>
 
       <!-- Printable Document Body -->
-      <div v-else id="receipt-printable-area" class="p-8 overflow-y-auto flex-1 text-gray-800 text-sm bg-white">
+      <div v-else id="receipt-printable-area" class="p-4 sm:p-8 overflow-y-auto flex-1 text-gray-800 text-sm bg-white">
         <!-- LGU Official Header -->
         <div class="text-center pb-4 border-b-2 border-gray-900 space-y-0.5">
           <p class="text-xs uppercase tracking-widest text-gray-600 font-semibold">Republic of the Philippines</p>
@@ -73,7 +77,7 @@
         </div>
 
         <!-- Meta info grid -->
-        <div class="grid grid-cols-2 gap-4 py-4 border-b border-gray-200 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 py-4 border-b border-gray-200 text-xs">
           <div>
             <p>
               <span class="text-gray-500 font-medium">Payor / Owner:</span>
@@ -88,7 +92,7 @@
               <span class="font-mono font-semibold text-primary-800 ml-1">{{ tdNumber }}</span>
             </p>
           </div>
-          <div class="text-right">
+          <div class="text-left sm:text-right">
             <p>
               <span class="text-gray-500 font-medium">Official Receipt No:</span>
               <strong class="font-mono text-primary-800 text-base ml-1">{{ receipt.or_number }}</strong>
@@ -108,8 +112,8 @@
         <!-- Allocation Breakdown Table -->
         <div class="py-4">
           <p class="text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">Payment Breakdown by Period</p>
-          <div class="border border-gray-300 rounded-lg overflow-hidden">
-            <table class="w-full text-left text-xs">
+          <div class="hidden lg:block print:block border border-gray-300 rounded-lg overflow-x-auto">
+            <table class="min-w-[620px] w-full text-left text-xs">
               <thead class="bg-gray-100 text-gray-700 uppercase font-semibold text-[11px] border-b border-gray-300">
                 <tr>
                   <th class="p-2">Period</th>
@@ -142,10 +146,51 @@
               </tbody>
             </table>
           </div>
+          <div class="lg:hidden print:hidden space-y-3">
+            <div
+              v-for="alloc in (receipt.allocations || [])"
+              :key="alloc.id || `${alloc.taxable_year}-${alloc.quarter}`"
+              class="rounded-lg border border-gray-200 bg-white p-3 space-y-3"
+            >
+              <div class="flex items-start justify-between gap-3 border-b border-gray-100 pb-2">
+                <div>
+                  <p class="font-semibold text-gray-900">{{ alloc.taxable_year }} Q{{ alloc.quarter }}</p>
+                  <p v-if="alloc.discount_type" class="text-[11px] text-blue-600">{{ alloc.discount_type }} discount</p>
+                </div>
+                <div class="text-right">
+                  <p class="text-[10px] text-gray-500">Net paid</p>
+                  <strong class="text-sm text-gray-900">₱{{ formatPeso(alloc.total_amount) }}</strong>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                <div>
+                  <span class="block text-gray-500">Basic tax</span>
+                  <strong>₱{{ formatPeso(alloc.basic_amount) }}</strong>
+                </div>
+                <div>
+                  <span class="block text-gray-500">SEF</span>
+                  <strong>₱{{ formatPeso(alloc.sef_amount) }}</strong>
+                </div>
+                <div>
+                  <span class="block text-gray-500">Penalty</span>
+                  <strong class="text-red-600">₱{{ formatPeso(alloc.penalty_amount) }}</strong>
+                </div>
+                <div>
+                  <span class="block text-gray-500">Discount</span>
+                  <strong class="text-emerald-600">
+                    {{ Number(alloc.discount_amount || 0) > 0 ? `− ₱${formatPeso(alloc.discount_amount)}` : '₱0.00' }}
+                  </strong>
+                </div>
+              </div>
+            </div>
+            <div v-if="!receipt.allocations || receipt.allocations.length === 0" class="rounded-lg border border-gray-200 p-3 text-xs text-gray-500">
+              Single transaction remittance: {{ receipt.remarks || 'Direct collection payment' }}
+            </div>
+          </div>
         </div>
 
         <!-- Totals & Cashier Summary -->
-        <div class="grid grid-cols-2 gap-4 pt-2 pb-6 border-b border-gray-200">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 pb-6 border-b border-gray-200">
           <div class="text-xs text-gray-500 space-y-1">
             <p v-if="receipt.remarks"><strong class="text-gray-700">Remarks:</strong> {{ receipt.remarks }}</p>
             <p v-if="receipt.status === 'Cancelled'" class="text-red-600 font-bold uppercase tracking-wider">
@@ -203,7 +248,7 @@
         </div>
 
         <!-- Signatures footer -->
-        <div class="pt-6 grid grid-cols-2 gap-8 text-center text-xs">
+        <div class="pt-6 grid grid-cols-1 sm:grid-cols-2 gap-6 sm:gap-8 text-center text-xs">
           <div>
             <div class="border-b border-gray-400 pb-1 mb-1 font-semibold text-gray-800">
               {{ receipt.payor_name || 'Taxpayer' }}
@@ -220,7 +265,7 @@
       </div>
 
       <!-- Modal Footer (Non-printable) -->
-      <div class="px-6 py-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2 print:hidden">
+      <div class="px-4 sm:px-6 py-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2 print:hidden">
         <button
           @click="$emit('close')"
           class="px-4 py-2 border border-gray-300 text-gray-700 text-xs font-semibold rounded-lg hover:bg-gray-100 transition"
@@ -247,6 +292,7 @@
 import { ref, computed, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { fetchReceiptDetail, type PaymentData } from '@/services/billingApi'
+import BillingWorkflowProgress from '@/components/billing/BillingWorkflowProgress.vue'
 
 const props = withDefaults(
   defineProps<{

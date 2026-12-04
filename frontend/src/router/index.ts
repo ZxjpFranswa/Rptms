@@ -119,6 +119,7 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: 'dashboard', name: 'TreasurerDashboard', component: () => import('@/views/treasurer/TreasurerDashboard.vue') },
       { path: 'penalty-approvals', name: 'PenaltyApprovals', component: () => import('@/views/treasurer/PenaltyApprovalsView.vue') },
+      { path: 'taxpayers', name: 'TreasurerTaxpayers', component: () => import('@/views/treasurer/TaxpayerRegisterView.vue') },
       { path: 'correction-approvals', name: 'CorrectionApprovals', component: () => import('@/views/treasurer/CorrectionApprovalsView.vue') },
       { path: 'reports', name: 'CollectionReports', component: () => import('@/views/treasurer/CollectionReportsView.vue') },
     ],

@@ -27,6 +27,15 @@ class DemoUsersSeeder extends Seeder
             ['username' => 'treasurer', 'full_name' => 'Demo Treasurer', 'role' => UserRole::Treasurer, 'email' => 'treasurer@example.test'],
             ['username' => 'cashier', 'full_name' => 'Demo Cashier', 'role' => UserRole::Cashier, 'email' => 'cashier@example.test'],
             ['username' => 'taxpayer', 'full_name' => 'Sample Taxpayer 2', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer2@example.test'],
+            ['username' => 'sample-taxpayer-2-alt', 'full_name' => 'Sample Taxpayer 2', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer2-alt@example.test'],
+            ['username' => 'sample-taxpayer-5', 'full_name' => 'Sample Taxpayer 5', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer5@example.test'],
+            ['username' => 'sample-taxpayer-7', 'full_name' => 'Sample Taxpayer 7', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer7@example.test'],
+            ['username' => 'sample-taxpayer-1', 'full_name' => 'Sample Taxpayer 1', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer1@example.test'],
+            ['username' => 'sample-taxpayer-8', 'full_name' => 'Sample Taxpayer 8', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer8@example.test'],
+            ['username' => 'sample-taxpayer-6', 'full_name' => 'Sample Taxpayer 6', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer6@example.test'],
+            ['username' => 'sample-taxpayer-4', 'full_name' => 'Sample Taxpayer 4', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer4@example.test'],
+            ['username' => 'sample-taxpayer-3', 'full_name' => 'Sample Taxpayer 3', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer3@example.test'],
+            ['username' => 'sample-taxpayer-9', 'full_name' => 'Sample Taxpayer 9', 'role' => UserRole::Taxpayer, 'email' => 'sample.taxpayer9@example.test'],
         ];
 
         foreach ($users as $data) {

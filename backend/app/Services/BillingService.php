@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Enums\BillStatus;
 use App\Enums\SoaStatus;
 use App\Models\BillingSequence;
+use App\Models\BillingRateVersion;
+use App\Models\DeclarationChange;
 use App\Models\StatementOfAccount;
 use App\Models\TaxBill;
 use App\Models\TaxBillInstallment;
@@ -44,15 +46,26 @@ class BillingService
             ->where('taxable_year', $taxableYear)
             ->first();
 
+        $config = $this->settings->forTaxYear($taxableYear);
+        $rateVersion = $this->settings->versionForTaxYear($taxableYear);
+        $assessedValue = $this->assessedValueForTaxYear($td, $taxableYear);
+
         if ($existing) {
-            if ($existing->status === BillStatus::Unpaid && (float) $existing->assessed_value !== (float) $td->total_assessed_value) {
-                return DB::transaction(function () use ($existing, $td, $taxableYear) {
-                    $config = $this->settings->all();
+            $isCurrentOrFuture = $taxableYear >= now()->year;
+            $ratesDiffer = (float) $existing->basic_rate_pct !== (float) $config['basicRatePct']
+                || (float) $existing->sef_rate_pct !== (float) $config['sefRatePct'];
+            $valueDiffers = (float) $existing->assessed_value !== (float) $assessedValue;
+            $versionDiffers = $rateVersion && $existing->billing_rate_version_id !== $rateVersion->id;
+
+            if ($existing->status === BillStatus::Unpaid
+                && $isCurrentOrFuture
+                && ($valueDiffers || $ratesDiffer || ($existing->billing_rate_version_id && $versionDiffers))) {
+                return DB::transaction(function () use ($existing, $td, $taxableYear, $config, $rateVersion, $assessedValue) {
                     $basicRate = (float) $config['basicRatePct'];
                     $sefRate = (float) $config['sefRatePct'];
 
                     $computed = $this->calculator->computeAnnualTax(
-                        (float) $td->total_assessed_value,
+                        $assessedValue,
                         $basicRate,
                         $sefRate
                     );
@@ -61,6 +74,7 @@ class BillingService
                         'assessed_value' => $computed['assessed_value'],
                         'basic_rate_pct' => $computed['basic_rate_pct'],
                         'sef_rate_pct' => $computed['sef_rate_pct'],
+                        'billing_rate_version_id' => $rateVersion?->id,
                         'basic_tax' => $computed['basic_tax'],
                         'sef_tax' => $computed['sef_tax'],
                         'total_tax' => $computed['total_tax'],
@@ -88,16 +102,19 @@ class BillingService
                 });
             }
 
+            if (! $existing->billing_rate_version_id && $rateVersion) {
+                $existing->update(['billing_rate_version_id' => $rateVersion->id]);
+            }
+
             return $existing->load('installments');
         }
 
-        return DB::transaction(function () use ($td, $taxableYear, $user) {
-            $config = $this->settings->all();
+        return DB::transaction(function () use ($td, $taxableYear, $user, $config, $rateVersion, $assessedValue) {
             $basicRate = (float) $config['basicRatePct'];
             $sefRate = (float) $config['sefRatePct'];
 
             $computed = $this->calculator->computeAnnualTax(
-                (float) $td->total_assessed_value,
+                $assessedValue,
                 $basicRate,
                 $sefRate
             );
@@ -120,6 +137,7 @@ class BillingService
                 'td_number' => $td->td_number,
                 'barangay' => $td->barangay,
                 'taxable_year' => $taxableYear,
+                'billing_rate_version_id' => $rateVersion?->id,
                 'assessed_value' => $computed['assessed_value'],
                 'basic_rate_pct' => $computed['basic_rate_pct'],
                 'sef_rate_pct' => $computed['sef_rate_pct'],
@@ -193,6 +211,151 @@ class BillingService
         return $bills;
     }
 
+    public function estimateAdvancePayment(
+        TaxDeclaration $td,
+        ?Carbon $asOf = null,
+        ?int $targetYear = null,
+        ?int $targetQuarter = null,
+    ): array
+    {
+        $asOf ??= now();
+        $currentYear = (int) $asOf->year;
+        $targetYear ??= $currentYear + 3;
+        $targetQuarter ??= 4;
+        if ($targetYear < $currentYear || $targetYear > $currentYear + 3) {
+            throw ValidationException::withMessages([
+                'target_year' => 'Advance estimates can cover the current year through three future tax years.',
+            ]);
+        }
+        if ($targetQuarter < 1 || $targetQuarter > 4
+            || ($targetYear === $currentYear && $targetQuarter < (int) ceil($asOf->month / 3))) {
+            throw ValidationException::withMessages([
+                'target_quarter' => 'Choose a quarter from the current period through Q4.',
+            ]);
+        }
+
+        $startYear = (int) ($td->assessment?->effective_year ?? ($td->effectivity_date ? Carbon::parse($td->effectivity_date)->year : Carbon::parse($td->created_at)->year));
+        $td->loadMissing('taxBills.installments');
+        $billsByYear = $td->taxBills->keyBy('taxable_year');
+        $yearBreakdown = [];
+        $overdueBalance = 0.0;
+        $totalDiscount = 0.0;
+
+        for ($year = $startYear; $year <= $currentYear + 3; $year++) {
+            if ($year > $targetYear) {
+                break;
+            }
+            $config = $this->settings->forTaxYear($year);
+            $bill = $billsByYear->get($year);
+            $maxQuarter = $year === $targetYear ? $targetQuarter : 4;
+            $installments = [];
+
+            if ($bill) {
+                foreach ($bill->installments as $installment) {
+                    if ($installment->quarter <= $maxQuarter && $installment->principal_balance > 0.001) {
+                        $installments[] = [
+                            'quarter' => (int) $installment->quarter,
+                            'due_date' => Carbon::parse($installment->due_date),
+                            'basic_balance' => (float) $installment->basic_balance,
+                            'sef_balance' => (float) $installment->sef_balance,
+                        ];
+                    }
+                }
+            } elseif ($year >= $currentYear) {
+                $annualTax = $this->calculator->computeAnnualTax(
+                    $this->assessedValueForTaxYear($td, $year),
+                    (float) $config['basicRatePct'],
+                    (float) $config['sefRatePct']
+                );
+                $installments = array_values(array_map(fn (array $installment) => [
+                    'quarter' => (int) $installment['quarter'],
+                    'due_date' => Carbon::parse($installment['due_date']),
+                    'basic_balance' => (float) $installment['basic_due'],
+                    'sef_balance' => (float) $installment['sef_due'],
+                ], array_filter($this->calculator->splitInstallments(
+                    $annualTax['basic_tax'],
+                    $annualTax['sef_tax'],
+                    $year,
+                    $this->settings
+                ), fn (array $installment) => (int) $installment['quarter'] <= $maxQuarter)));
+            }
+
+            if ($installments === []) {
+                continue;
+            }
+
+            $principal = 0.0;
+            $penalty = 0.0;
+            $discount = 0.0;
+            $yearOverdue = 0.0;
+            foreach ($installments as $installment) {
+                $installmentPrincipal = round($installment['basic_balance'] + $installment['sef_balance'], 2);
+                if ($installmentPrincipal <= 0.001) {
+                    continue;
+                }
+
+                $monthsLate = $this->calculator->calculateMonthsLate(
+                    $installment['due_date'],
+                    $asOf->toDateString(),
+                    (int) $config['maxPenaltyMonths']
+                );
+                $installmentPenalty = $this->calculator->calculatePenalty(
+                    $installmentPrincipal,
+                    $monthsLate,
+                    (float) $config['monthlyPenaltyPct'],
+                    (int) $config['maxPenaltyMonths']
+                )['penalty_amount'];
+                $principal += $installmentPrincipal;
+                $penalty += $installmentPenalty;
+
+                if ($installment['due_date']->lt($asOf->copy()->startOfDay())) {
+                    $yearOverdue += $installmentPrincipal + $installmentPenalty;
+                } elseif ($installmentPenalty <= 0.001) {
+                    $discountInfo = $this->calculator->evaluateDiscount(
+                        $year,
+                        $installment['due_date'],
+                        $installmentPrincipal,
+                        $asOf,
+                        (float) $config['advanceDiscountPct'],
+                        (float) $config['promptDiscountPct']
+                    );
+                    $discount += (float) $discountInfo['discount_amount'];
+                }
+            }
+
+            $gross = round($principal + $penalty, 2);
+            $discount = min(round($discount, 2), $gross);
+            $totalDiscount += $discount;
+            $overdueBalance += $yearOverdue;
+            $yearBreakdown[] = [
+                'taxable_year' => $year,
+                'status' => $year < $currentYear ? 'Overdue' : ($year === $currentYear ? 'Current' : 'Advance'),
+                'through_quarter' => $maxQuarter,
+                'principal' => round($principal, 2),
+                'penalty' => round($penalty, 2),
+                'discount' => $discount,
+                'total' => round($gross - $discount, 2),
+            ];
+        }
+
+        $grossTotal = round(array_sum(array_column($yearBreakdown, 'principal')) + array_sum(array_column($yearBreakdown, 'penalty')), 2);
+
+        return [
+            'tax_declaration_id' => $td->id,
+            'td_number' => $td->td_number,
+            'as_of_date' => $asOf->toDateString(),
+            'current_year' => $currentYear,
+            'target_year' => $targetYear,
+            'target_quarter' => $targetQuarter,
+            'advance_years' => $targetYear > $currentYear ? range($currentYear + 1, $targetYear) : [],
+            'overdue_balance' => round($overdueBalance, 2),
+            'gross_total' => $grossTotal,
+            'discount_total' => round($totalDiscount, 2),
+            'total_payable' => round($grossTotal - $totalDiscount, 2),
+            'years' => $yearBreakdown,
+        ];
+    }
+
     /**
      * Generate a Statement of Account (SOA) for a property.
      * If there are overdue penalties, status is PendingApproval for Treasurer review.
@@ -232,6 +395,22 @@ class BillingService
             $maxQuarter = $currentQuarter;
         }
 
+        if ($advanceYear > $currentYear + 3) {
+            throw ValidationException::withMessages([
+                'target_year' => 'Advance payment can cover no more than the current year and the next three tax years.',
+            ]);
+        }
+        if ($targetYear !== null && $advanceYear === $currentYear && $maxQuarter < $currentQuarter) {
+            throw ValidationException::withMessages([
+                'target_quarter' => 'The target quarter must be the current quarter or a later quarter.',
+            ]);
+        }
+        if ($targetYear !== null && $advanceYear < $currentYear) {
+            throw ValidationException::withMessages([
+                'target_year' => 'Advance payment coverage must be within the current year or the next three tax years.',
+            ]);
+        }
+
         // Ensure bills exist up to max($currentYear, $advanceYear)
         $this->generateBillsForTaxDeclaration($td, $user, max($currentYear, $advanceYear));
 
@@ -251,10 +430,6 @@ class BillingService
                 ->where('tax_declaration_id', $td->id)
                 ->whereIn('status', [SoaStatus::PendingApproval->value, SoaStatus::Issued->value])
                 ->update(['status' => SoaStatus::Superseded->value]);
-
-            $config = $this->settings->all();
-            $monthlyRate = (float) $config['monthlyPenaltyPct'];
-            $maxPenaltyMonths = (int) $config['maxPenaltyMonths'];
 
             // Fetch only unpaid/partial installments across years they haven't paid, strictly from the year they entered the system ($startYear)
             // Filter according to allowed quarters (current quarter only vs including succeeding quarters / advance next year)
@@ -318,6 +493,7 @@ class BillingService
             $hasPenalty = false;
 
             foreach ($installments as $inst) {
+                $taxYearConfig = $this->settings->forTaxYear((int) $inst->taxBill->taxable_year);
                 $basicBal = $inst->basic_balance;
                 $sefBal = $inst->sef_balance;
                 $princBal = $inst->principal_balance;
@@ -327,14 +503,14 @@ class BillingService
                 $monthsLate = $this->calculator->calculateMonthsLate(
                     $inst->due_date,
                     $asOfDate,
-                    $maxPenaltyMonths
+                    (int) $taxYearConfig['maxPenaltyMonths']
                 );
 
                 $pen = $this->calculator->calculatePenalty(
                     $princBal,
                     $monthsLate,
-                    $monthlyRate,
-                    $maxPenaltyMonths
+                    (float) $taxYearConfig['monthlyPenaltyPct'],
+                    (int) $taxYearConfig['maxPenaltyMonths']
                 );
 
                 $compPenalty = $pen['penalty_amount'];
@@ -363,6 +539,7 @@ class BillingService
                 $itemsData[] = [
                     'tax_bill_installment_id' => $inst->id,
                     'taxable_year' => $inst->taxBill->taxable_year,
+                    'billing_rate_version_id' => $inst->taxBill->billing_rate_version_id,
                     'quarter' => $inst->quarter,
                     'due_date' => $inst->due_date,
                     'basic_balance' => $basicBal,
@@ -370,6 +547,7 @@ class BillingService
                     'principal_balance' => $princBal,
                     'months_late' => $monthsLate,
                     'penalty_rate_pct' => $pen['penalty_rate_pct'],
+                    'monthly_penalty_rate_pct' => (float) $taxYearConfig['monthlyPenaltyPct'],
                     'computed_penalty' => $compPenalty,
                     'penalty_amount' => $adjPenalty,
                     'adjustment_reason' => $adjReason,
@@ -603,5 +781,27 @@ class BillingService
                 Log::warning("Failed to send SOA email notification: {$e->getMessage()}");
             }
         }
+    }
+
+    private function assessedValueForTaxYear(TaxDeclaration $td, int $year): float
+    {
+        $changes = DeclarationChange::query()
+            ->where('tax_declaration_id', $td->id)
+            ->whereIn('status', ['Approved', 'Scheduled', 'Applied'])
+            ->orderBy('effective_year')
+            ->orderBy('created_at')
+            ->get();
+
+        $effectiveChanges = $changes->where('effective_year', '<=', $year);
+        if ($effectiveChanges->isNotEmpty()) {
+            return (float) $effectiveChanges->last()->new_assessed_value;
+        }
+
+        $firstFutureChange = $changes->first();
+        if ($firstFutureChange) {
+            return (float) $firstFutureChange->previous_assessed_value;
+        }
+
+        return (float) $td->total_assessed_value;
     }
 }

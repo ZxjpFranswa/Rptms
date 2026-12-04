@@ -13,6 +13,16 @@
       </div>
     </div>
 
+    <BillingRoleProcess
+      title="Treasurer process"
+      :steps="[
+        'Review the SOA and property details',
+        'Verify the penalty calculation and supporting breakdown',
+        'Approve the SOA or return it to the clerk with remarks',
+        'Send approved statements to the Cashier for collection',
+      ]"
+    />
+
     <!-- Filter Tabs -->
     <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
       <div class="flex flex-wrap gap-2">
@@ -50,132 +60,111 @@
         <p class="text-sm text-gray-500 mt-1">There are no statements matching your current status filter.</p>
       </div>
 
-      <div v-else class="divide-y divide-gray-200">
-        <div
-          v-for="soa in soas"
-          :key="soa.id"
-          class="p-5 hover:bg-gray-50/70 transition space-y-4"
-        >
-          <!-- Top Row: Identification & Amounts -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div class="flex items-center gap-3">
-                <span class="font-mono font-bold text-base text-primary-800">{{ soa.soa_no }}</span>
-                <span
-                  :class="[
-                    'px-2.5 py-0.5 text-xs font-semibold rounded-full',
-                    getStatusBadgeClass(soa.status)
-                  ]"
-                >
-                  {{ formatStatus(soa.status) }}
-                </span>
-                <span class="text-xs text-gray-500">
-                  Valid until: <strong class="text-gray-700">{{ formatDate(soa.valid_until) }}</strong>
-                </span>
-              </div>
-              <p class="text-sm font-semibold text-gray-900 mt-1">
-                {{ soa.owner_name }} &bull; TD No: <span class="font-mono text-primary-700">{{ soa.td_number }}</span>
-              </p>
-              <p class="text-xs text-gray-500">
-                Barangay {{ soa.barangay }} | Prepared by: {{ soa.preparer?.full_name || 'Revenue Clerk' }}
-              </p>
-            </div>
-
-            <!-- Summary Totals -->
-            <div class="flex items-center gap-4 bg-gray-50 px-4 py-2.5 rounded-xl border border-gray-200 text-xs">
-              <div>
-                <span class="text-gray-500 block">Principal Due</span>
-                <strong class="text-gray-800 text-sm">₱{{ formatCurrency(soa.total_principal) }}</strong>
-              </div>
-              <div class="w-px h-8 bg-gray-200"></div>
-              <div>
-                <span class="text-amber-600 block font-medium">Late Penalty</span>
-                <strong class="text-amber-700 text-sm">₱{{ formatCurrency(soa.total_penalty) }}</strong>
-              </div>
-              <div class="w-px h-8 bg-gray-200"></div>
-              <div>
-                <span class="text-gray-700 block font-semibold">Total Amount</span>
-                <strong class="text-primary-800 text-base font-bold">₱{{ formatCurrency(soa.total_amount_due) }}</strong>
-              </div>
-            </div>
-          </div>
-
-          <!-- Quarterly Penalty Calculation Breakdown -->
-          <div v-if="soa.items && soa.items.length > 0" class="overflow-x-auto bg-white rounded-lg border border-gray-200">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
-                <tr>
-                  <th class="py-2 px-3">Taxable Year & Quarter</th>
-                  <th class="py-2 px-3">Due Date</th>
-                  <th class="py-2 px-3 text-right">Principal Balance</th>
-                  <th class="py-2 px-3 text-center">Months Overdue</th>
-                  <th class="py-2 px-3 text-center">Penalty Rate</th>
-                  <th class="py-2 px-3 text-right">Computed Penalty</th>
-                  <th class="py-2 px-3 text-right">Subtotal</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100">
-                <tr v-for="item in soa.items" :key="item.id" class="hover:bg-gray-50/50">
-                  <td class="py-2 px-3 font-semibold text-gray-900">
-                    {{ item.taxable_year }} - Q{{ item.quarter }}
-                  </td>
-                  <td class="py-2 px-3 text-gray-600">{{ formatDate(item.due_date) }}</td>
-                  <td class="py-2 px-3 text-right font-medium">₱{{ formatCurrency(item.principal_balance) }}</td>
-                  <td class="py-2 px-3 text-center">
-                    <span :class="item.months_late > 0 ? 'text-amber-700 font-bold' : 'text-gray-500'">
-                      {{ item.months_late }} mos
-                    </span>
-                  </td>
-                  <td class="py-2 px-3 text-center font-mono">
-                    {{ item.penalty_rate_pct }}%
-                  </td>
-                  <td class="py-2 px-3 text-right font-semibold text-amber-700">
-                    ₱{{ formatCurrency(item.penalty_amount) }}
-                  </td>
-                  <td class="py-2 px-3 text-right font-bold text-gray-900">
-                    ₱{{ formatCurrency(Number(item.principal_balance) + Number(item.penalty_amount)) }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <!-- Clerk Remarks if any -->
-          <div v-if="soa.remarks" class="bg-amber-50/60 border border-amber-100 rounded-lg p-2.5 text-xs text-amber-800">
-            <span class="font-semibold">Clerk Remarks:</span> {{ soa.remarks }}
-          </div>
-
-          <!-- Review Remarks if already decided -->
-          <div v-if="soa.review_remarks" class="bg-gray-100 border border-gray-200 rounded-lg p-2.5 text-xs text-gray-700">
-            <span class="font-semibold">Treasurer Decision Remarks:</span> {{ soa.review_remarks }}
-            <span class="text-gray-500 block text-[11px] mt-0.5">By: {{ soa.reviewer?.full_name || 'Municipal Treasurer' }}</span>
-          </div>
-
-          <!-- Decision Actions (Only for PendingApproval) -->
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <button
-              @click="viewSoaDocument(soa.id)"
-              class="px-3 py-1.5 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition"
-            >
-              View Printable Statement &rarr;
-            </button>
-
-            <div v-if="soa.status === 'PendingApproval'" class="flex items-center gap-2">
-              <button
-                @click="openDenyModal(soa)"
-                class="px-4 py-2 text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition"
-              >
-                Deny & Return to Clerk
-              </button>
-              <button
-                @click="openApproveModal(soa)"
-                class="px-5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm transition"
-              >
-                Approve Penalties & Authorize SOA
-              </button>
-            </div>
-          </div>
-        </div>
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+            <tr>
+              <th class="px-4 py-3">SOA / Taxpayer</th>
+              <th class="px-4 py-3">Status / Validity</th>
+              <th class="px-4 py-3 text-right">Principal</th>
+              <th class="px-4 py-3 text-right">Penalty</th>
+              <th class="px-4 py-3 text-right">Total Due</th>
+              <th class="px-4 py-3 text-right">Details</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200">
+            <template v-for="soa in soas" :key="soa.id">
+              <tr class="hover:bg-gray-50/70">
+                <td class="px-4 py-3">
+                  <strong class="font-mono text-primary-800">{{ soa.soa_no }}</strong>
+                  <span class="block mt-1 font-semibold text-gray-900">{{ soa.owner_name }}</span>
+                  <span class="text-gray-500">TD {{ soa.td_number }} · Brgy. {{ soa.barangay }}</span>
+                </td>
+                <td class="px-4 py-3">
+                  <span :class="['px-2 py-0.5 rounded-full font-semibold', getStatusBadgeClass(soa.status)]">
+                    {{ formatStatus(soa.status) }}
+                  </span>
+                  <span class="block mt-1 text-gray-500">Valid until {{ formatDate(soa.valid_until) }}</span>
+                  <BillingWorkflowProgress class="mt-2" :status="soa.status" />
+                </td>
+                <td class="px-4 py-3 text-right font-medium">₱{{ formatCurrency(soa.total_principal) }}</td>
+                <td class="px-4 py-3 text-right font-semibold text-amber-700">₱{{ formatCurrency(soa.total_penalty) }}</td>
+                <td class="px-4 py-3 text-right font-bold text-primary-800">₱{{ formatCurrency(soa.total_amount_due) }}</td>
+                <td class="px-4 py-3 text-right">
+                  <button
+                    type="button"
+                    @click="toggleDetails(soa.id)"
+                    class="px-3 py-1.5 font-semibold text-primary-700 hover:bg-primary-50 rounded-lg"
+                  >
+                    {{ expandedSoaId === soa.id ? 'Hide' : 'View' }} breakdown
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="expandedSoaId === soa.id">
+                <td colspan="6" class="p-4 bg-gray-50">
+                  <p class="mb-2 text-[11px] text-gray-500">
+                    Prepared by {{ soa.preparer?.full_name || 'Revenue Clerk' }}
+                  </p>
+                  <div v-if="soa.items?.length" class="overflow-x-auto bg-white rounded-lg border border-gray-200">
+                    <table class="w-full text-left text-xs">
+                      <thead class="bg-gray-50 text-gray-600 font-semibold border-b border-gray-200">
+                        <tr>
+                          <th class="py-2 px-3">Tax Year / Quarter</th>
+                          <th class="py-2 px-3">Due Date</th>
+                          <th class="py-2 px-3 text-right">Principal</th>
+                          <th class="py-2 px-3 text-center">Months Late</th>
+                          <th class="py-2 px-3 text-center">Penalty Rate</th>
+                          <th class="py-2 px-3 text-right">Penalty</th>
+                          <th class="py-2 px-3 text-right">Subtotal</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-gray-100">
+                        <tr v-for="item in soa.items" :key="item.id">
+                          <td class="py-2 px-3 font-semibold">{{ item.taxable_year }} - Q{{ item.quarter }}</td>
+                          <td class="py-2 px-3">{{ formatDate(item.due_date) }}</td>
+                          <td class="py-2 px-3 text-right">₱{{ formatCurrency(item.principal_balance) }}</td>
+                          <td class="py-2 px-3 text-center">{{ item.months_late }}</td>
+                          <td class="py-2 px-3 text-center font-mono">{{ item.penalty_rate_pct }}%</td>
+                          <td class="py-2 px-3 text-right font-semibold text-amber-700">₱{{ formatCurrency(item.penalty_amount) }}</td>
+                          <td class="py-2 px-3 text-right font-bold">₱{{ formatCurrency(Number(item.principal_balance) + Number(item.penalty_amount)) }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p v-if="soa.remarks" class="mt-3 p-2.5 rounded-lg bg-amber-50 text-amber-800">
+                    <strong>Clerk remarks:</strong> {{ soa.remarks }}
+                  </p>
+                  <p v-if="soa.review_remarks" class="mt-2 p-2.5 rounded-lg bg-white text-gray-700">
+                    <strong>Treasurer decision:</strong> {{ soa.review_remarks }}
+                    <span class="block text-[11px] text-gray-500">By {{ soa.reviewer?.full_name || 'Municipal Treasurer' }}</span>
+                  </p>
+                  <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      @click="viewSoaDocument(soa.id)"
+                      class="px-3 py-1.5 font-semibold text-gray-700 bg-white hover:bg-gray-100 border border-gray-200 rounded-lg"
+                    >
+                      View printable statement
+                    </button>
+                    <div v-if="soa.status === 'PendingApproval'" class="flex items-center gap-2">
+                      <button
+                        @click="openDenyModal(soa)"
+                        class="px-4 py-2 font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg"
+                      >
+                        Deny & Return to Clerk
+                      </button>
+                      <button
+                        @click="openApproveModal(soa)"
+                        class="px-5 py-2 font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-sm"
+                      >
+                        Approve Penalties
+                      </button>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
       </div>
 
       <!-- Pagination -->
@@ -334,6 +323,8 @@ import {
   denySoaApi,
   type StatementOfAccountData,
 } from '@/services/billingApi'
+import BillingWorkflowProgress from '@/components/billing/BillingWorkflowProgress.vue'
+import BillingRoleProcess from '@/components/billing/BillingRoleProcess.vue'
 import SoaDocumentModal from '@/components/billing/SoaDocumentModal.vue'
 
 const soas = ref<StatementOfAccountData[]>([])
@@ -367,6 +358,11 @@ const actionRemarks = ref('')
 
 const showDocumentModal = ref(false)
 const viewingSoaId = ref('')
+const expandedSoaId = ref<string | null>(null)
+
+const toggleDetails = (soaId: string) => {
+  expandedSoaId.value = expandedSoaId.value === soaId ? null : soaId
+}
 
 const loadApprovals = async () => {
   loading.value = true

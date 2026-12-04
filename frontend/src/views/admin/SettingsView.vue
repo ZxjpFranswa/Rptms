@@ -312,6 +312,21 @@
               <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block">Title or number of the approved municipal bill or tax ordinance.</span>
             </div>
 
+            <div>
+              <label class="block text-xs font-bold uppercase tracking-wider text-indigo-900 dark:text-indigo-300 mb-1.5">
+                Effective Tax Year <span class="text-red-500">*</span>
+              </label>
+              <input
+                v-model.number="billingSettings.effectiveTaxYear"
+                type="number"
+                :min="new Date().getFullYear()"
+                max="2099"
+                required
+                class="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 text-sm font-mono shadow-xs"
+              />
+              <span class="text-[11px] text-gray-500 dark:text-gray-400 mt-1 block">Rate changes can only affect the current or a future tax year.</span>
+            </div>
+
             <!-- Date When It Was Changed -->
             <div>
               <label class="block text-xs font-bold uppercase tracking-wider text-indigo-900 dark:text-indigo-300 mb-1.5">
@@ -361,7 +376,9 @@
             <table class="w-full text-xs text-left">
               <thead class="bg-gray-50 dark:bg-gray-700/60 text-gray-600 dark:text-gray-300 border-b border-gray-200 dark:border-gray-700">
                 <tr>
-                  <th class="p-2.5">Date</th>
+                  <th class="p-2.5">Effective Year</th>
+                  <th class="p-2.5">Status</th>
+                  <th class="p-2.5">Recorded Date</th>
                   <th class="p-2.5">Enacting Bill / Ordinance</th>
                   <th class="p-2.5">Basic %</th>
                   <th class="p-2.5">SEF %</th>
@@ -372,13 +389,15 @@
               </thead>
               <tbody class="divide-y divide-gray-100 dark:divide-gray-700 text-gray-700 dark:text-gray-300">
                 <tr v-for="(rev, idx) in billingSettings.changeHistory" :key="idx" class="hover:bg-gray-50 dark:hover:bg-gray-700/40">
+                  <td class="p-2.5 font-mono whitespace-nowrap">{{ rev.effectiveTaxYear }}</td>
+                  <td class="p-2.5">{{ rev.status }}</td>
                   <td class="p-2.5 font-mono whitespace-nowrap">{{ rev.changedAt }}</td>
                   <td class="p-2.5 font-semibold text-gray-900 dark:text-white">{{ rev.billOrOrdinanceName }}</td>
                   <td class="p-2.5 font-mono">{{ rev.basicRatePct }}%</td>
                   <td class="p-2.5 font-mono">{{ rev.sefRatePct }}%</td>
                   <td class="p-2.5 font-mono">{{ rev.monthlyPenaltyPct }}%</td>
                   <td class="p-2.5 whitespace-nowrap">{{ rev.changedBy }}</td>
-                  <td class="p-2.5 italic text-gray-600 dark:text-gray-400 max-w-xs truncate" :title="rev.changeNote">{{ rev.changeNote }}</td>
+                  <td class="p-2.5 italic text-gray-600 dark:text-gray-400 max-w-xs truncate" :title="rev.changeNote ?? ''">{{ rev.changeNote }}</td>
                 </tr>
               </tbody>
             </table>
@@ -426,6 +445,7 @@ const billingErrorMsg = ref('')
 const showHistory = ref(false)
 
 const billingSettings = ref<BillingSettingsData>({
+  effectiveTaxYear: new Date().getFullYear(),
   basicRatePct: 1.0,
   sefRatePct: 1.0,
   monthlyPenaltyPct: 2.0,
@@ -469,6 +489,7 @@ onMounted(async () => {
       ...billingSettings.value,
       ...bData,
       billOrOrdinanceName: bData.billOrOrdinanceName || 'Local Government Code of 1991 (R.A. 7160)',
+      effectiveTaxYear: bData.effectiveTaxYear || new Date().getFullYear(),
       changedAt: bData.changedAt || new Date().toISOString().split('T')[0],
       changeNote: bData.changeNote || '',
     }
@@ -512,7 +533,7 @@ const saveBillingSettings = async () => {
   savingBilling.value = true
   try {
     billingSettings.value = await updateBillingSettingsApi(billingSettings.value)
-    billingSuccessMsg.value = 'Statutory tax rates, enacting bill notes, and discount rules updated and recorded in the audit history!'
+    billingSuccessMsg.value = 'Statutory tax rates are versioned by effective tax year; prior-year bills remain unchanged.'
     setTimeout(() => {
       billingSuccessMsg.value = ''
     }, 5000)
