@@ -18,7 +18,7 @@
   <ConfirmDialog
     :open="!!submitTarget"
     :title="submitTarget?.status === 'Pending_Intake' ? 'Forward Online Submission to Assessor?' : 'Submit Draft for Review?'"
-    :message="`Forward ${submitTarget?.intakeRef || 'this registration'} (${submitTarget?.taxpayerName || ''}) to the Municipal Assessor for verification and approval?`"
+    :message="`Forward ${submitTarget?.intakeRef || 'this registration'} (${submitTarget?.taxpayerName || ''}) with its verified documents, BLGF PIN, and appraisal draft to the Municipal Assessor for final review and Tax Declaration issuance?`"
     :confirm-label="submitTarget?.status === 'Pending_Intake' ? 'Forward to Assessor' : 'Submit Registration'"
     confirm-variant="primary"
     :loading="actionBusy"

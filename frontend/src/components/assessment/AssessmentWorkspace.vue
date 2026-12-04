@@ -119,23 +119,57 @@
     <transition name="fade">
       <div v-if="selected" class="fixed inset-0 z-50 flex justify-end bg-black/40" @click.self="close">
         <aside class="w-full max-w-4xl h-full bg-gray-50 shadow-2xl overflow-y-auto">
-          <div class="sticky top-0 z-10 flex items-center justify-between bg-white border-b border-gray-200 px-6 py-4">
+          <div class="sticky top-0 z-10 flex items-center justify-between gap-3 bg-white border-b border-gray-200 px-6 py-4">
             <div>
               <p class="text-xs uppercase tracking-wide text-gray-500">{{ selected.intake_ref }}</p>
               <h3 class="text-lg font-bold text-gray-900">{{ selected.taxpayer_name }}</h3>
               <p class="text-sm text-gray-600">{{ selected.property_type }} · {{ selected.barangay }}</p>
             </div>
-            <button type="button" class="p-2 rounded-lg hover:bg-gray-100 text-gray-500" title="Close" @click="close">
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
+            <div class="flex items-center gap-2">
+              <router-link
+                v-if="role === 'assessor' && ['Under_Review', 'On_Hold'].includes(selected.application_status)"
+                :to="{ name: 'PropertyReview', params: { id: selected.application_id } }"
+                class="px-3.5 py-2 text-xs font-semibold text-white bg-primary-700 hover:bg-primary-800 rounded-lg whitespace-nowrap transition"
+                @click="close"
+              >
+                Open Full Packet Review →
+              </router-link>
+              <router-link
+                v-if="role === 'clerk' && ['Draft', 'Pending_Intake', 'Returned'].includes(selected.application_status)"
+                :to="{ name: 'NewRegistration', query: { edit: selected.application_id, step: '5' } }"
+                class="px-3.5 py-2 text-xs font-semibold text-primary-800 bg-primary-50 border border-primary-200 hover:bg-primary-100 rounded-lg whitespace-nowrap transition"
+                @click="close"
+              >
+                Open in Registration Wizard →
+              </router-link>
+              <button type="button" class="p-2 rounded-lg hover:bg-gray-100 text-gray-500" title="Close" @click="close">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
           </div>
-          <div class="p-6">
+          <div class="p-6 space-y-4">
+            <div
+              v-if="role === 'assessor' && ['Under_Review', 'On_Hold'].includes(selected.application_status)"
+              class="p-3.5 rounded-xl bg-primary-50 border border-primary-200 text-xs text-primary-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+            >
+              <span>
+                <strong>Unified Registration &amp; Appraisal Packet:</strong> Review documents, BLGF PIN, valuation adjustments, and issue the Tax Declaration in one step via <strong>Full Packet Review</strong>.
+              </span>
+              <router-link
+                :to="{ name: 'PropertyReview', params: { id: selected.application_id } }"
+                class="font-bold text-primary-800 underline whitespace-nowrap"
+                @click="close"
+              >
+                Go to Full Review →
+              </router-link>
+            </div>
             <AssessmentPanel
               :key="selected.application_id"
               :application-id="selected.application_id"
               :role="role"
+              :hide-decision-panel="role === 'assessor' && ['Under_Review', 'On_Hold'].includes(selected.application_status)"
               :barangay="selected.barangay"
               :default-pin="selected.pin ?? ''"
               :default-arp="selected.arp_number ?? ''"
@@ -148,6 +182,7 @@
               :default-building-area="selected.building_area"
               :default-building-storeys="selected.building_storeys"
               :default-building-year-built="selected.building_year_built ?? 0"
+              :default-buildings="selected.buildings ?? []"
               :default-plants-trees="selected.plants_trees ?? []"
               :tax-exempt="selected.tax_exempt"
               :exemption-claim-status="selected.exemption_claim_status"
@@ -202,6 +237,7 @@ const statusOptions = computed(() =>
         { value: 'NotStarted', label: 'Not started' },
         { value: 'Draft', label: 'Draft' },
         { value: 'Returned', label: 'Returned for correction' },
+        { value: 'Rejected', label: 'Rejected' },
         { value: 'PendingReview', label: 'Pending review' },
         { value: 'Authorized', label: 'Authorized' },
       ]
@@ -253,9 +289,9 @@ const cards = computed<Card[]>(() => {
       ]
     : props.role === 'admin'
       ? [
-          { label: 'Drafts to price', value: s.draft, tone: 'text-gray-900', filter: 'Draft' },
-          { label: 'Returned to clerk', value: s.returned, tone: 'text-yellow-700', filter: 'Returned' },
-          { label: 'All properties', value: meta.total, tone: 'text-primary-700' },
+          { label: 'Drafts', value: s.draft, tone: 'text-gray-900', filter: 'Draft' },
+          { label: 'Under review', value: s.under_review, tone: 'text-blue-700', filter: 'UnderReview' },
+          { label: 'Authorized TDs', value: s.authorized, tone: 'text-emerald-700', filter: 'Authorized' },
           { label: 'Total assessed value', value: s.total_assessed_value, tone: 'text-emerald-800', money: true },
         ]
       : [
@@ -324,7 +360,7 @@ const actionLabel = (row: AssessmentRow) => {
     return 'View'
   }
   if (props.role === 'admin') {
-    return s === 'Draft' || s === 'Returned' ? 'Price plants' : 'View'
+    return 'View'
   }
   if (s === 'UnderReview') return 'Review'
   if (s === 'Approved') return 'Authorize'
@@ -344,8 +380,7 @@ onMounted(async () => {
     } else {
       try {
         const app = await fetchApplication(targetAppId)
-        if (app.status === 'Active') {
-          selected.value = {
+        selected.value = {
             application_id: app.id,
             property_id: app.propertyId,
             intake_ref: app.intakeRef,
@@ -368,6 +403,7 @@ onMounted(async () => {
             building_area: Number(app.technical?.buildingArea ?? 0),
             building_storeys: Number(app.technical?.floors ?? 0),
             building_year_built: app.technical?.yearBuilt ? Number(app.technical.yearBuilt) : null,
+            buildings: app.technical?.buildings ?? [],
             plants_trees: app.technical?.plantsTrees ?? [],
             tax_exempt: !!app.taxExempt,
             exemption_claim_status: app.exemptionClaimStatus,
@@ -377,7 +413,6 @@ onMounted(async () => {
             application_status: app.status,
             assessment: null,
           }
-        }
       } catch {
         // non-fatal if applicationId invalid
       }

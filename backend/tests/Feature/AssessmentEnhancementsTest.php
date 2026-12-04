@@ -559,7 +559,7 @@ class AssessmentEnhancementsTest extends TestCase
         $this->assertEquals(600000, (float) $assessment->fresh()->total_market_value);
     }
 
-    public function test_administrator_can_save_land_modifiers_and_building_pricing_during_review(): void
+    public function test_administrator_is_forbidden_from_mutating_assessments_and_assessor_can_price_during_review(): void
     {
         $admin = User::factory()->create(['role' => UserRole::Administrator]);
         $workflow = app(AssessmentWorkflowService::class);
@@ -594,43 +594,55 @@ class AssessmentEnhancementsTest extends TestCase
         $workflow->submitForReview($assessment, $this->clerk);
 
         $items = $assessment->items->keyBy('item_type');
-        $landResponse = $this->actingAs($admin)->postJson(
+        $landPayload = [
+            'items' => [[
+                'id' => $items['Land']->id,
+                'price_modifiers' => [
+                    'urban_proximity' => 20,
+                    'major_road_access' => 0,
+                    'commercial_zone' => 0,
+                    'remote_landlocked' => 0,
+                    'regular_flooding' => 0,
+                    'steep_slope' => 0,
+                    'fault_line' => 0,
+                    'flat_lot' => 0,
+                    'regular_shape' => 0,
+                    'elevated_lot' => 0,
+                    'depressed_swampy' => 0,
+                    'manual_adjustment' => 0,
+                ],
+            ]],
+        ];
+        $buildingPayload = [
+            'items' => [[
+                'id' => $items['Building']->id,
+                'area_sqm' => 100,
+                'unit_value' => 12000,
+                'depreciation_pct' => 10,
+                'floor_valuations' => [],
+            ]],
+        ];
+
+        // Administrator is strictly forbidden from mutating operational appraisals
+        $this->actingAs($admin)
+            ->postJson("/api/applications/{$this->application->id}/assessment/price-adjustments", $landPayload)
+            ->assertForbidden();
+        $this->actingAs($admin)
+            ->postJson("/api/applications/{$this->application->id}/assessment/building-pricing", $buildingPayload)
+            ->assertForbidden();
+
+        // Municipal Assessor applies land modifiers & building pricing during UnderReview
+        $landResponse = $this->actingAs($this->assessor)->postJson(
             "/api/applications/{$this->application->id}/assessment/price-adjustments",
-            [
-                'items' => [[
-                    'id' => $items['Land']->id,
-                    'price_modifiers' => [
-                        'urban_proximity' => 20,
-                        'major_road_access' => 0,
-                        'commercial_zone' => 0,
-                        'remote_landlocked' => 0,
-                        'regular_flooding' => 0,
-                        'steep_slope' => 0,
-                        'fault_line' => 0,
-                        'flat_lot' => 0,
-                        'regular_shape' => 0,
-                        'elevated_lot' => 0,
-                        'depressed_swampy' => 0,
-                        'manual_adjustment' => 0,
-                    ],
-                ]],
-            ],
+            $landPayload,
         )->assertOk();
         $landResult = collect($landResponse->json('items'))->firstWhere('item_type', 'Land');
         $this->assertEquals(20, (float) $landResult['adjustment_factor_pct']);
         $this->assertEquals(600000, (float) $landResult['market_value']);
 
-        $buildingResponse = $this->actingAs($admin)->postJson(
+        $buildingResponse = $this->actingAs($this->assessor)->postJson(
             "/api/applications/{$this->application->id}/assessment/building-pricing",
-            [
-                'items' => [[
-                    'id' => $items['Building']->id,
-                    'area_sqm' => 100,
-                    'unit_value' => 12000,
-                    'depreciation_pct' => 10,
-                    'floor_valuations' => [],
-                ]],
-            ],
+            $buildingPayload,
         )->assertOk();
         $buildingResult = collect($buildingResponse->json('items'))->firstWhere('item_type', 'Building');
         $this->assertEquals(12000, (float) $buildingResult['unit_value']);
@@ -638,7 +650,7 @@ class AssessmentEnhancementsTest extends TestCase
         $this->assertEquals(1080000, (float) $buildingResult['market_value']);
     }
 
-    public function test_custom_plant_price_requires_administrator_before_submission(): void
+    public function test_custom_plant_allows_clerk_submission_and_requires_assessor_pricing_before_approval(): void
     {
         $payload = [
             'pin' => '026-20-0001-001',
@@ -666,32 +678,48 @@ class AssessmentEnhancementsTest extends TestCase
             ],
         ];
 
+        // Clerk save zeroes out custom ("Other") plant unit_value; Assessor prices it during review
         $draftRes = $this->actingAs($this->clerk)->postJson(
             "/api/applications/{$this->application->id}/assessment",
             $payload
         );
         $draftRes->assertOk();
-        $this->assertEquals(0, (float) Assessment::first()->items()->first()->unit_value);
+        $plantItem = Assessment::first()->items()->first();
+        $this->assertEquals(0, (float) $plantItem->unit_value);
 
-        $this->actingAs($this->clerk)
-            ->postJson("/api/applications/{$this->application->id}/assessment/submit")
-            ->assertUnprocessable();
-
+        // Administrator cannot mutate assessment drafts
         $admin = User::factory()->create([
             'role' => UserRole::Administrator,
             'username' => 'pricing_admin',
         ]);
-        $payload['items'][0]['unit_value'] = 1250;
-        $payload['items'][0]['details']['manual_unit_value'] = true;
-
         $this->actingAs($admin)
             ->postJson("/api/applications/{$this->application->id}/assessment", $payload)
-            ->assertOk();
-        $this->assertEquals(1250, (float) Assessment::first()->items()->first()->unit_value);
-        $this->actingAs($admin)->getJson('/api/assessments')->assertOk();
+            ->assertForbidden();
 
+        // Clerk can submit assessment with named "Other" plant for Municipal Assessor pricing
         $this->actingAs($this->clerk)
             ->postJson("/api/applications/{$this->application->id}/assessment/submit")
+            ->assertOk();
+
+        // Assessor cannot approve until custom plant has a positive unit value
+        $this->actingAs($this->assessor)
+            ->postJson("/api/applications/{$this->application->id}/assessment/approve", ['remarks' => 'Too early'])
+            ->assertUnprocessable();
+
+        // Assessor sets custom plant pricing during review, then approves cleanly
+        $this->actingAs($this->assessor)
+            ->postJson("/api/applications/{$this->application->id}/assessment/plant-pricing", [
+                'items' => [[
+                    'id' => $plantItem->id,
+                    'unit_value' => 1250,
+                    'custom_plant_kind' => 'Native fruit tree',
+                ]],
+            ])
+            ->assertOk();
+        $this->assertEquals(1250, (float) Assessment::first()->items()->first()->unit_value);
+
+        $this->actingAs($this->assessor)
+            ->postJson("/api/applications/{$this->application->id}/assessment/approve", ['remarks' => 'Priced and approved'])
             ->assertOk();
     }
 
@@ -809,7 +837,7 @@ class AssessmentEnhancementsTest extends TestCase
         $this->assertDatabaseMissing('application_land_photos', ['id' => $photoId]);
     }
 
-    public function test_assessment_workspace_only_shows_active_properties(): void
+    public function test_assessment_workspace_shows_in_progress_for_clerk_and_excludes_rejected_applications(): void
     {
         // $this->application is Active from setUp()
         Application::create([
@@ -824,12 +852,12 @@ class AssessmentEnhancementsTest extends TestCase
         ]);
 
         Application::create([
-            'intake_ref' => 'APP-REVIEW-999',
-            'taxpayer_name' => 'Review Taxpayer',
+            'intake_ref' => 'APP-REJECTED-999',
+            'taxpayer_name' => 'Rejected Taxpayer',
             'property_type' => 'Residential',
             'barangay' => 'Poblacion',
             'submission_date' => now()->toDateString(),
-            'status' => ApplicationStatus::UnderReview,
+            'status' => ApplicationStatus::Rejected,
             'tax_exempt' => false,
             'created_by' => $this->clerk->id,
         ]);
@@ -838,7 +866,12 @@ class AssessmentEnhancementsTest extends TestCase
         $refs = collect($res->json('data'))->pluck('intake_ref');
 
         $this->assertTrue($refs->contains('APP-2026-0001'));
-        $this->assertFalse($refs->contains('APP-DRAFT-999'));
-        $this->assertFalse($refs->contains('APP-REVIEW-999'));
+        $this->assertTrue($refs->contains('APP-DRAFT-999'));
+        $this->assertFalse($refs->contains('APP-REJECTED-999'));
+
+        // Assessor only sees applications that have a submitted/approved/authorized assessment
+        $assessorRes = $this->actingAs($this->assessor)->getJson('/api/assessments')->assertOk();
+        $assessorRefs = collect($assessorRes->json('data'))->pluck('intake_ref');
+        $this->assertFalse($assessorRefs->contains('APP-DRAFT-999'));
     }
 }

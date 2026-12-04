@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Enums\DocumentUploadStatus;
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ApplicationDocumentResource;
 use App\Models\Application;
@@ -34,6 +35,8 @@ class DocumentController extends Controller
             'isCertifiedTrueCopy' => ['nullable', 'boolean'],
         ]);
 
+        $isClerkUpload = $request->user()?->role === UserRole::AssessmentClerk;
+
         $document = $this->storage->store(
             $application,
             $data['type'],
@@ -44,6 +47,7 @@ class DocumentController extends Controller
                 'issuedDate' => $data['issuedDate'] ?? null,
                 'isCertifiedTrueCopy' => $data['isCertifiedTrueCopy'] ?? false,
             ],
+            autoVerify: $isClerkUpload,
         );
 
         $this->audit->log(
@@ -163,23 +167,13 @@ class DocumentController extends Controller
 
     public function update(Request $request, Application $application, string $type): JsonResponse
     {
-        $user = $request->user();
-        $isClerkIntakeFlag = $user && $user->role === \App\Enums\UserRole::AssessmentClerk;
+        $this->authorize('verifyDocument', $application);
 
-        if ($isClerkIntakeFlag) {
-            $this->authorize('flagDocumentDuringIntake', $application);
-            $data = $request->validate([
-                'uploadStatus' => ['required', 'in:Rejected'],
-                'rejectionRemarks' => ['required', 'string', 'min:3', 'max:1000'],
-            ]);
-        } else {
-            $this->authorize('review', Application::class);
-            $data = $request->validate([
-                'uploadStatus' => ['required', 'in:Verified,Rejected'],
-                'rejectionRemarks' => ['nullable', 'string', 'max:1000'],
-                'reviewRemarks' => ['nullable', 'string', 'max:1000'],
-            ]);
-        }
+        $data = $request->validate([
+            'uploadStatus' => ['required', 'in:Verified,Rejected'],
+            'rejectionRemarks' => ['nullable', 'required_if:uploadStatus,Rejected', 'string', 'min:3', 'max:1000'],
+            'reviewRemarks' => ['nullable', 'string', 'max:1000'],
+        ]);
 
         $status = DocumentUploadStatus::from($data['uploadStatus']);
         $document = $this->storage->updateStatus(
@@ -213,5 +207,41 @@ class DocumentController extends Controller
         );
 
         return response()->json(new ApplicationDocumentResource($document->load(['uploader', 'verifier'])));
+    }
+
+    public function verifyAll(Request $request, Application $application): JsonResponse
+    {
+        $this->authorize('verifyDocument', $application);
+
+        $data = $request->validate([
+            'reviewRemarks' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $verifiedTypes = $this->storage->verifyAllUploaded(
+            $application,
+            $request->user(),
+            $data['reviewRemarks'] ?? null,
+        );
+
+        if (count($verifiedTypes) > 0) {
+            $this->audit->log(
+                $request->user(),
+                'Verified Uploaded Documents',
+                $application->intake_ref,
+                'Verified '.count($verifiedTypes).' document(s): '.implode(', ', $verifiedTypes),
+                entityType: 'Application',
+                entityId: $application->id,
+                entityRef: $application->intake_ref,
+                newValues: ['verified_types' => $verifiedTypes],
+            );
+        }
+
+        $docs = $application->currentDocuments()->with(['uploader', 'verifier'])->get();
+
+        return response()->json([
+            'verifiedCount' => count($verifiedTypes),
+            'verifiedTypes' => $verifiedTypes,
+            'documents' => ApplicationDocumentResource::collection($docs),
+        ]);
     }
 }

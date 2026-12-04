@@ -92,22 +92,35 @@ Route::middleware('auth:sanctum')->group(function () {
     // Assessment & Appraisal Routes
     Route::get('assessments', [AssessmentController::class, 'index'])
         ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
-    Route::post('assessments/calculate', [AssessmentController::class, 'calculate']);
-    Route::get('assessments/smv', [AssessmentController::class, 'smvValues']);
-    Route::get('assessments/building-schedule', [AssessmentController::class, 'buildingSchedule']);
-    Route::get('assessments/plants-schedule', [AssessmentController::class, 'plantsSchedule']);
-    Route::get('assessments/modifier-schedule', [AssessmentController::class, 'modifierSchedule']);
-    Route::post('assessments/plants/lookup', [AssessmentController::class, 'lookupPlantValue']);
+    Route::post('assessments/calculate', [AssessmentController::class, 'calculate'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
+    Route::get('assessments/smv', [AssessmentController::class, 'smvValues'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
+    Route::get('assessments/building-schedule', [AssessmentController::class, 'buildingSchedule'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
+    Route::get('assessments/plants-schedule', [AssessmentController::class, 'plantsSchedule'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
+    Route::get('assessments/modifier-schedule', [AssessmentController::class, 'modifierSchedule'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
+    Route::post('assessments/plants/lookup', [AssessmentController::class, 'lookupPlantValue'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
     Route::get('assessments/review-queue', [AssessmentController::class, 'reviewQueue'])
         ->middleware('role:Municipal Assessor');
 
-    Route::get('applications/{application}/assessment', [AssessmentController::class, 'show']);
+    Route::get('applications/{application}/assessment', [AssessmentController::class, 'show'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
     Route::post('applications/{application}/assessment', [AssessmentController::class, 'store'])
-        ->middleware('role:Assessment Clerk,Administrator');
+        ->middleware('role:Assessment Clerk');
+    Route::post('applications/{application}/assessment/sync-from-registration', [AssessmentController::class, 'syncFromRegistration'])
+        ->middleware('role:Assessment Clerk');
     Route::post('applications/{application}/assessment/price-adjustments', [AssessmentController::class, 'updateLandPriceAdjustments'])
-        ->middleware('role:Municipal Assessor,Administrator');
+        ->middleware('role:Municipal Assessor');
     Route::post('applications/{application}/assessment/building-pricing', [AssessmentController::class, 'updateBuildingPricing'])
-        ->middleware('role:Municipal Assessor,Administrator');
+        ->middleware('role:Municipal Assessor');
+    Route::post('applications/{application}/assessment/plant-pricing', [AssessmentController::class, 'updateCustomPlantPricing'])
+        ->middleware('role:Municipal Assessor');
+    Route::post('applications/{application}/assessment/taxability', [AssessmentController::class, 'updateTaxability'])
+        ->middleware('role:Municipal Assessor');
     Route::post('applications/{application}/assessment/submit', [AssessmentController::class, 'submit'])
         ->middleware('role:Assessment Clerk');
     Route::post('applications/{application}/assessment/approve', [AssessmentController::class, 'approve'])
@@ -116,12 +129,16 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('role:Municipal Assessor');
     Route::post('applications/{application}/assessment/reject', [AssessmentController::class, 'reject'])
         ->middleware('role:Municipal Assessor');
+    Route::post('applications/{application}/assessment/reopen', [AssessmentController::class, 'reopen'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor');
     Route::post('applications/{application}/assessment/authorize', [AssessmentController::class, 'authorizeAssessment'])
         ->middleware('role:Municipal Assessor');
 
     // Reassessments for Price Changes (Increase or Decrease)
-    Route::get('applications/{application}/reassessments', [AssessmentController::class, 'reassessments']);
-    Route::post('applications/{application}/reassessments/preview', [AssessmentController::class, 'previewReassessment']);
+    Route::get('applications/{application}/reassessments', [AssessmentController::class, 'reassessments'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
+    Route::post('applications/{application}/reassessments/preview', [AssessmentController::class, 'previewReassessment'])
+        ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
     Route::post('applications/{application}/reassessments', [AssessmentController::class, 'storeReassessment'])
         ->middleware('role:Assessment Clerk,Municipal Assessor');
     Route::post('reassessments/{reassessment}/approve', [AssessmentController::class, 'approveReassessment'])
@@ -142,9 +159,11 @@ Route::middleware('auth:sanctum')->group(function () {
     // Supporting Registration Documents
     Route::post('applications/{application}/documents', [DocumentController::class, 'store'])
         ->middleware('role:Assessment Clerk');
+    Route::post('applications/{application}/documents/verify-all', [DocumentController::class, 'verifyAll'])
+        ->middleware('role:Assessment Clerk');
     Route::patch('applications/{application}/documents/{type}/meta', [DocumentController::class, 'updateMeta'])
         ->middleware('role:Assessment Clerk')
-        ->where('type', '[^/]+');
+        ->where('type', '.*');
     Route::get('applications/{application}/documents/{type}', [DocumentController::class, 'show'])
         ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator')
         ->where('type', '.*');
@@ -307,7 +326,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('{application}/resubmit', [TaxpayerDeclarationController::class, 'resubmit']);
             Route::post('{application}/documents', [TaxpayerDeclarationController::class, 'uploadDocument']);
             Route::patch('{application}/documents/{type}/meta', [TaxpayerDeclarationController::class, 'updateDocumentMeta'])
-                ->where('type', '[^/]+');
+                ->where('type', '.*');
             Route::get('{application}/documents/{type}', [TaxpayerDeclarationController::class, 'streamDocument'])
                 ->where('type', '.*');
             Route::delete('{application}/documents/{type}', [TaxpayerDeclarationController::class, 'removeDocument'])

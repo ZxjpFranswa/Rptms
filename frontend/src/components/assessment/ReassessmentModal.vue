@@ -321,10 +321,12 @@
         <div v-if="role === 'assessor' && r.status === 'Pending'" class="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition"
+            :disabled="isSelfCreated(r)"
+            :title="isSelfCreated(r) ? 'Separation of duties: you cannot approve a reassessment you initiated.' : 'Approve and apply reassessment'"
+            class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-semibold transition"
             @click="approve(r)"
           >
-            Approve &amp; Apply
+            {{ isSelfCreated(r) ? 'Self-Initiated' : 'Approve & Apply' }}
           </button>
           <button
             type="button"
@@ -341,6 +343,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import {
   approveReassessmentApi,
   createReassessmentApi,
@@ -358,6 +361,7 @@ interface Props {
 
 const props = defineProps<Props>()
 const emit = defineEmits<{ (e: 'updated'): void }>()
+const authStore = useAuthStore()
 
 const loading = ref(false)
 const submitting = ref(false)
@@ -365,7 +369,9 @@ const showCreateForm = ref(false)
 const createError = ref('')
 const reassessments = ref<Reassessment[]>([])
 
-const canCreate = computed(() => props.role !== 'admin')
+const canCreate = computed(() => props.role === 'clerk' || props.role === 'assessor')
+const isSelfCreated = (r: Reassessment) =>
+  Boolean(r.creator?.id && authStore.currentUser?.id && r.creator.id === authStore.currentUser.id)
 
 const currentAnnualTax = computed(() => round(props.currentAssessedValue * 0.02, 2))
 

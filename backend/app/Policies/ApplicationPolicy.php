@@ -66,9 +66,28 @@ class ApplicationPolicy
         return $user->role === UserRole::MunicipalAssessor;
     }
 
+    public function verifyDocument(User $user, Application $application): bool
+    {
+        if ($user->role === UserRole::AssessmentClerk) {
+            return in_array($application->status, [
+                ApplicationStatus::Draft,
+                ApplicationStatus::PendingIntake,
+                ApplicationStatus::Returned,
+            ], true);
+        }
+
+        if ($user->role === UserRole::MunicipalAssessor) {
+            return in_array($application->status, [
+                ApplicationStatus::UnderReview,
+                ApplicationStatus::OnHold,
+            ], true);
+        }
+
+        return false;
+    }
+
     public function flagDocumentDuringIntake(User $user, Application $application): bool
     {
-        return $user->role === UserRole::AssessmentClerk
-            && $application->status === ApplicationStatus::PendingIntake;
+        return $this->verifyDocument($user, $application);
     }
 }

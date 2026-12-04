@@ -218,14 +218,26 @@
                       </span>
                     </p>
                   </div>
-                  <a
-                    v-if="idPreviewUrl"
-                    :href="idPreviewUrl"
-                    :download="selected.idFileName"
-                    class="px-2.5 py-1 text-xs font-semibold text-primary-700 dark:text-primary-300 border border-primary-200 dark:border-primary-800 rounded-lg hover:bg-primary-50"
-                  >
-                    Download
-                  </a>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      v-if="idPreviewUrl"
+                      type="button"
+                      :disabled="idOcrScanning"
+                      class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 disabled:opacity-50 transition"
+                      @click="runGovernmentIdOcr"
+                    >
+                      <SparklesIcon class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                      <span>{{ idOcrScanning ? 'Scanning...' : idOcrResult ? 'Re-Scan ID' : 'Scan ID (OCR)' }}</span>
+                    </button>
+                    <a
+                      v-if="idPreviewUrl"
+                      :href="idPreviewUrl"
+                      :download="selected.idFileName"
+                      class="px-2.5 py-1 text-xs font-semibold text-primary-700 dark:text-primary-300 border border-primary-200 dark:border-primary-800 rounded-lg hover:bg-primary-50"
+                    >
+                      Download
+                    </a>
+                  </div>
                 </div>
 
                 <div class="flex-1 min-h-[260px] rounded-xl bg-gray-100 dark:bg-gray-950 border border-gray-200 dark:border-gray-700 flex items-center justify-center p-3 overflow-hidden">
@@ -243,6 +255,146 @@
                     class="w-full h-72 rounded-lg bg-white"
                   />
                   <p v-else class="text-xs text-gray-500">ID file preview unavailable.</p>
+                </div>
+
+                <!-- Government ID OCR Progress -->
+                <div
+                  v-if="idOcrScanning"
+                  class="p-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 space-y-2"
+                >
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <span class="font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                      <SparklesIcon class="w-4 h-4 animate-pulse text-amber-600 dark:text-amber-400" />
+                      <span>{{ idOcrProgress.message || 'Scanning Government ID with OCR...' }}</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="text-[11px] font-semibold text-amber-800 dark:text-amber-300 underline"
+                      @click="cancelIdOcr"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div class="w-full h-1.5 rounded-full bg-amber-200/70 dark:bg-amber-900/50 overflow-hidden">
+                    <div
+                      class="h-full bg-amber-600 transition-all duration-200 rounded-full"
+                      :style="{ width: `${Math.max(8, idOcrProgress.progress)}%` }"
+                    />
+                  </div>
+                </div>
+
+                <!-- Government ID OCR Error -->
+                <div
+                  v-else-if="idOcrError"
+                  role="alert"
+                  class="p-3 rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/30 flex items-start justify-between gap-2 text-xs text-red-800 dark:text-red-200"
+                >
+                  <span>{{ idOcrError }}</span>
+                  <button type="button" class="font-semibold underline flex-shrink-0" @click="idOcrError = ''">
+                    Dismiss
+                  </button>
+                </div>
+
+                <!-- Government ID OCR Cross-Check Result Card -->
+                <div
+                  v-else-if="idOcrResult"
+                  class="p-3.5 rounded-xl border space-y-2.5 text-xs"
+                  :class="
+                    idOcrResult.verdict === 'matched'
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-800'
+                      : idOcrResult.verdict === 'partial'
+                        ? 'bg-amber-50/70 dark:bg-amber-950/25 border-amber-200 dark:border-amber-800'
+                        : 'bg-red-50/70 dark:bg-red-950/25 border-red-200 dark:border-red-800'
+                  "
+                >
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <SparklesIcon class="w-4 h-4 text-primary-700 dark:text-primary-400" />
+                      <span class="font-bold text-gray-900 dark:text-white">OCR Identity Cross-Check</span>
+                      <span
+                        class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase"
+                        :class="
+                          idOcrResult.verdict === 'matched'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                            : idOcrResult.verdict === 'partial'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                              : 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200'
+                        "
+                      >
+                        {{
+                          idOcrResult.verdict === 'matched'
+                            ? 'Matched'
+                            : idOcrResult.verdict === 'partial'
+                              ? 'Partial Match'
+                              : 'Low / Mismatch'
+                        }}
+                      </span>
+                    </div>
+                    <span class="text-[11px] font-mono text-gray-600 dark:text-gray-300">
+                      Score: {{ idOcrResult.score }}% · OCR: {{ idOcrResult.overallConfidence }}%
+                    </span>
+                  </div>
+
+                  <p class="text-[11px] text-gray-700 dark:text-gray-300">
+                    {{ idOcrResult.summary }}
+                  </p>
+
+                  <div
+                    v-if="idOcrResult.detectedIdNumber || idOcrResult.detectedTin"
+                    class="flex items-center gap-2 flex-wrap text-[11px]"
+                  >
+                    <span
+                      v-if="idOcrResult.detectedIdNumber"
+                      class="px-2 py-0.5 rounded bg-white/80 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-mono text-gray-800 dark:text-gray-200"
+                    >
+                      ID / PSN: {{ idOcrResult.detectedIdNumber }}
+                    </span>
+                    <span
+                      v-if="idOcrResult.detectedTin"
+                      class="px-2 py-0.5 rounded bg-white/80 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-mono text-gray-800 dark:text-gray-200"
+                    >
+                      TIN: {{ idOcrResult.detectedTin }}
+                    </span>
+                  </div>
+
+                  <div v-if="idOcrResult.checks.length > 0" class="space-y-1.5 pt-1">
+                    <div
+                      v-for="chk in idOcrResult.checks"
+                      :key="chk.key"
+                      class="p-2 rounded-lg bg-white/80 dark:bg-gray-900/50 border border-gray-200/80 dark:border-gray-700/80 flex items-start justify-between gap-2"
+                    >
+                      <div class="min-w-0 space-y-0.5">
+                        <div class="font-semibold text-gray-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                          <span>{{ chk.label }}</span>
+                          <span class="font-normal text-[11px] text-gray-500 dark:text-gray-400">
+                            ({{ chk.submittedValue }} → {{ chk.detectedValue }})
+                          </span>
+                        </div>
+                        <p class="text-[11px] text-gray-600 dark:text-gray-400">{{ chk.detail }}</p>
+                      </div>
+                      <span
+                        class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase flex-shrink-0"
+                        :class="
+                          chk.status === 'match'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                            : chk.status === 'partial'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200'
+                              : chk.status === 'mismatch'
+                                ? 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200'
+                                : 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+                        "
+                      >
+                        {{ chk.status }}
+                      </span>
+                    </div>
+                  </div>
+
+                  <details class="rounded-lg border border-gray-200/80 dark:border-gray-700 bg-white/60 dark:bg-gray-900/40">
+                    <summary class="px-2.5 py-1.5 text-[11px] font-semibold text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+                      View Raw OCR Text ({{ idOcrResult.rawText.length }} chars)
+                    </summary>
+                    <pre class="px-2.5 pb-2 pt-1.5 text-[10px] font-mono text-gray-600 dark:text-gray-300 whitespace-pre-wrap max-h-36 overflow-y-auto border-t border-gray-200/80 dark:border-gray-700">{{ idOcrResult.rawText || '(No text extracted)' }}</pre>
+                  </details>
                 </div>
 
                 <p v-if="selected.idSha256Hash" class="text-[11px] font-mono text-gray-400 truncate" :title="selected.idSha256Hash">
@@ -590,13 +742,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/vue'
-import { XMarkIcon } from '@heroicons/vue/24/outline'
+import { SparklesIcon, XMarkIcon } from '@heroicons/vue/24/outline'
 import StatCard from '@/components/dashboard/StatCard.vue'
 import DataTable, { type Action, type Column } from '@/components/tables/DataTable.vue'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import InfoField from '@/components/review/InfoField.vue'
 import FormInput from '@/components/forms/FormInput.vue'
 import ConfirmDialog from '@/components/clerk/ConfirmDialog.vue'
+import { runOcrOnSource, type OcrProgressUpdate } from '@/services/ocrEngine'
+import { verifyGovernmentIdOcr, type GovernmentIdOcrResult } from '@/utils/ocrParser'
 import { useTaxpayerStore, type Taxpayer } from '@/stores/taxpayer'
 import type { PaginationMeta } from '@/stores/property'
 import {
@@ -650,6 +804,15 @@ const searchQuery = ref('')
 const selected = ref<TaxpayerAccountRequest | null>(null)
 const idPreviewUrl = ref<string | undefined>()
 const idPreviewLoading = ref(false)
+const idOcrScanning = ref(false)
+const idOcrError = ref('')
+const idOcrResult = ref<GovernmentIdOcrResult | null>(null)
+const idOcrProgress = ref<OcrProgressUpdate>({
+  stage: 'loading_engine',
+  progress: 0,
+  message: '',
+})
+let idOcrAbort: AbortController | null = null
 const approveMode = ref<'link' | 'create'>('link')
 const approvalRemarks = ref('')
 const actionBusy = ref(false)
@@ -713,7 +876,74 @@ const tableActions = computed<Action[]>(() => {
   ]
 })
 
+const resetIdOcr = () => {
+  idOcrAbort?.abort()
+  idOcrAbort = null
+  idOcrScanning.value = false
+  idOcrError.value = ''
+  idOcrResult.value = null
+}
+
+const cancelIdOcr = () => {
+  idOcrAbort?.abort()
+  idOcrAbort = null
+  idOcrScanning.value = false
+  idOcrError.value = 'OCR scan cancelled.'
+}
+
+const runGovernmentIdOcr = async () => {
+  if (!selected.value || !idPreviewUrl.value) return
+  const targetReq = selected.value
+  idOcrAbort?.abort()
+  idOcrAbort = new AbortController()
+  idOcrScanning.value = true
+  idOcrError.value = ''
+  idOcrResult.value = null
+  idOcrProgress.value = {
+    stage: 'loading_engine',
+    progress: 5,
+    message: 'Starting Government ID OCR...',
+  }
+
+  try {
+    const raw = await runOcrOnSource(idPreviewUrl.value, {
+      mimeType: targetReq.idMimeType,
+      fileName: targetReq.idFileName,
+      maxPdfPages: 2,
+      signal: idOcrAbort.signal,
+      onProgress: (update) => {
+        idOcrProgress.value = update
+      },
+    })
+
+    if (selected.value?.id !== targetReq.id) return
+
+    idOcrResult.value = verifyGovernmentIdOcr(
+      raw.text,
+      {
+        ownerType: targetReq.ownerType,
+        displayName: targetReq.displayName,
+        firstName: targetReq.firstName,
+        lastName: targetReq.lastName,
+        middleName: targetReq.middleName,
+        corporateName: targetReq.corporateName,
+        tin: targetReq.tin,
+        idDocumentType: targetReq.idDocumentType,
+        address: targetReq.address,
+      },
+      raw.confidence,
+    )
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return
+    idOcrError.value =
+      e instanceof Error ? e.message : 'Unable to run OCR on this Government ID.'
+  } finally {
+    idOcrScanning.value = false
+  }
+}
+
 const revokeIdPreview = () => {
+  resetIdOcr()
   if (idPreviewUrl.value?.startsWith('blob:')) {
     URL.revokeObjectURL(idPreviewUrl.value)
   }

@@ -33,12 +33,25 @@ class AssessmentController extends Controller
         $isAssessor = $request->user()->role === UserRole::MunicipalAssessor;
 
         $base = Application::query()
-            ->where('status', ApplicationStatus::Active)
-            ->with(['assessment.taxDeclaration', 'propertyDetail', 'technicalData', 'property']);
+            ->with(['assessment.taxDeclaration', 'assessment.items', 'propertyDetail', 'technicalData', 'property']);
 
         if ($isAssessor) {
-            // Assessor workspace: Awaiting Review, Awaiting Authorization, Authorized TDs only.
-            $base->whereHas('assessment', fn ($q) => $q->whereIn('status', ['UnderReview', 'Approved', 'Authorized']));
+            // Assessor workspace: unified packets under review / on hold + legacy active properties awaiting or holding authorized TDs.
+            $base->whereIn('status', [
+                ApplicationStatus::UnderReview,
+                ApplicationStatus::OnHold,
+                ApplicationStatus::Active,
+            ])->whereHas('assessment', fn ($q) => $q->whereIn('status', ['UnderReview', 'Approved', 'Authorized']));
+        } else {
+            // Clerk / Admin workspace: in-progress registration drafts/returns, packets under review, and active properties.
+            $base->whereIn('status', [
+                ApplicationStatus::Draft,
+                ApplicationStatus::PendingIntake,
+                ApplicationStatus::Returned,
+                ApplicationStatus::UnderReview,
+                ApplicationStatus::OnHold,
+                ApplicationStatus::Active,
+            ]);
         }
 
         // Stats ignore search/filter so the header cards stay stable.
@@ -117,6 +130,7 @@ class AssessmentController extends Controller
                 'building_area' => (float) ($app->technicalData?->building_area ?? 0),
                 'building_storeys' => (int) ($app->technicalData?->floors ?? 0),
                 'building_year_built' => $app->technicalData?->year_built ? (int) $app->technicalData->year_built : null,
+                'buildings' => $app->technicalData?->resolvedBuildings() ?? [],
                 'plants_trees' => $app->technicalData?->plants_trees ?? [],
                 'tax_exempt' => (bool) $app->tax_exempt,
                 'exemption_claim_status' => $app->exemption_claim_status instanceof \BackedEnum
@@ -255,6 +269,8 @@ class AssessmentController extends Controller
      */
     public function show(Application $application): JsonResponse
     {
+        $this->authorize('view', $application);
+
         $assessment = $application->assessment()
             ->with([
                 'items',
@@ -296,24 +312,32 @@ class AssessmentController extends Controller
         );
 
         $application->loadMissing(['propertyDetail', 'location', 'technicalData', 'property', 'currentDocuments.verifier']);
+        $formatDoc = fn ($d) => [
+            'id' => $d->id,
+            'type' => $d->type,
+            'uploadStatus' => $d->upload_status?->value ?? (string) $d->upload_status,
+            'fileName' => $d->file_name,
+            'originalFileName' => $d->original_file_name,
+            'storageFolder' => StoragePathResolver::extractStorageFolder($d->storage_path),
+            'fileSize' => $d->file_size,
+            'mimeType' => $d->mime_type,
+            'documentRefNo' => $d->document_ref_no,
+            'issuedDate' => $d->issued_date?->format('Y-m-d'),
+            'isCertifiedTrueCopy' => (bool) $d->is_certified_true_copy,
+            'verifiedAt' => $d->verified_at?->toIso8601String(),
+            'verifierName' => $d->verifier?->full_name,
+            'reviewRemarks' => $d->review_remarks,
+            'downloadUrl' => url("/api/applications/{$application->id}/documents/".rawurlencode($d->type)),
+        ];
+
+        $allUploadedDocs = $application->currentDocuments
+            ->filter(fn ($d) => (bool) $d->storage_path)
+            ->map($formatDoc)
+            ->values();
+
         $verifiedDocs = $application->currentDocuments
             ->filter(fn ($d) => $d->storage_path && $d->upload_status?->value === 'Verified')
-            ->map(fn ($d) => [
-                'id' => $d->id,
-                'type' => $d->type,
-                'fileName' => $d->file_name,
-                'originalFileName' => $d->original_file_name,
-                'storageFolder' => StoragePathResolver::extractStorageFolder($d->storage_path),
-                'fileSize' => $d->file_size,
-                'mimeType' => $d->mime_type,
-                'documentRefNo' => $d->document_ref_no,
-                'issuedDate' => $d->issued_date?->format('Y-m-d'),
-                'isCertifiedTrueCopy' => (bool) $d->is_certified_true_copy,
-                'verifiedAt' => $d->verified_at?->toIso8601String(),
-                'verifierName' => $d->verifier?->full_name,
-                'reviewRemarks' => $d->review_remarks,
-                'downloadUrl' => url("/api/applications/{$application->id}/documents/".rawurlencode($d->type)),
-            ])
+            ->map($formatDoc)
             ->values();
 
         $rawArea = (float) ($application->property?->total_area ?? $application->propertyDetail?->total_area ?? 0);
@@ -321,13 +345,15 @@ class AssessmentController extends Controller
         $areaSqm = $areaUnit === 'hectares' ? round($rawArea * 10000, 2) : round($rawArea, 2);
 
         $response = $assessment->toArray();
+        $response['application_status'] = $application->status->value;
         $response['valuation_summary'] = $computed['valuation_summary'] ?? null;
         $response['tax_summary'] = $computed['tax_summary'] ?? null;
         $response['annual_tax_increase'] = $computed['annual_tax_increase'] ?? null;
         $response['registration_context'] = [
             'intake_ref' => $application->intake_ref,
+            'application_status' => $application->status->value,
             'property_id' => $application->property_id,
-            'record_status' => $application->property?->record_status?->value ?? 'Active',
+            'record_status' => $application->property?->record_status?->value ?? ($application->status === ApplicationStatus::Active ? 'Active' : 'Pending'),
             'property_kind' => $application->propertyDetail?->property_kind ?? 'Land',
             'declared_classification' => $application->propertyDetail?->land_classification ?? $application->property_type,
             'declared_actual_use' => $application->propertyDetail?->actual_use ?? '',
@@ -353,11 +379,33 @@ class AssessmentController extends Controller
             'ocular_inspection_date' => $application->technicalData?->ocular_inspection_date?->format('Y-m-d'),
             'technical_verification_notes' => $application->technicalData?->technical_verification_notes,
             'boundaries_verified' => (bool) ($application->technicalData?->boundaries_verified ?? false),
+            'buildings' => $application->technicalData?->resolvedBuildings() ?? [],
+            'plants_trees' => $application->technicalData?->plants_trees ?? [],
             'approved_at' => $application->approved_at?->toIso8601String(),
             'verified_documents' => $verifiedDocs,
+            'all_documents' => $allUploadedDocs,
         ];
 
         return response()->json($response);
+    }
+
+    /**
+     * Initialize or re-sync a Draft Assessment from the application's Property Registration details (Clerk).
+     */
+    public function syncFromRegistration(Request $request, Application $application): JsonResponse
+    {
+        $this->authorize('view', $application);
+
+        $forceSync = $request->boolean('force_sync', false);
+        $assessment = $this->workflow->initializeOrSyncDraftFromRegistration($application, $request->user(), $forceSync);
+
+        if (! $assessment) {
+            return response()->json([
+                'message' => 'Unable to initialize appraisal draft for this application status.',
+            ], 422);
+        }
+
+        return $this->show($application);
     }
 
     /**
@@ -433,6 +481,57 @@ class AssessmentController extends Controller
         $updated = $this->workflow->updateBuildingPricing(
             $assessment,
             $data['items'],
+            $request->user(),
+        );
+
+        return response()->json($updated);
+    }
+
+    /**
+     * Save custom ("Other") plant/tree unit pricing entered by the Municipal Assessor during review.
+     */
+    public function updateCustomPlantPricing(Request $request, Application $application): JsonResponse
+    {
+        $data = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.id' => ['required', 'uuid'],
+            'items.*.unit_value' => ['required', 'numeric', 'gt:0'],
+            'items.*.custom_plant_kind' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $assessment = $application->assessment;
+        if (! $assessment) {
+            return response()->json(['message' => 'No assessment record found.'], 404);
+        }
+
+        $updated = $this->workflow->updateCustomPlantPricing(
+            $assessment,
+            $data['items'],
+            $request->user(),
+        );
+
+        return response()->json($updated);
+    }
+
+    /**
+     * Update official Taxable vs. Exempt determination during Municipal Assessor review.
+     */
+    public function updateTaxability(Request $request, Application $application): JsonResponse
+    {
+        $data = $request->validate([
+            'is_taxable' => ['required', 'boolean'],
+            'exemption_reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $assessment = $application->assessment;
+        if (! $assessment) {
+            return response()->json(['message' => 'No assessment record found.'], 404);
+        }
+
+        $updated = $this->workflow->updateTaxability(
+            $assessment,
+            (bool) $data['is_taxable'],
+            $data['exemption_reason'] ?? null,
             $request->user(),
         );
 
@@ -517,6 +616,21 @@ class AssessmentController extends Controller
     }
 
     /**
+     * Reopen a Rejected assessment back to Draft on an Active property (Clerk or Assessor).
+     */
+    public function reopen(Request $request, Application $application): JsonResponse
+    {
+        $assessment = $application->assessment;
+        if (! $assessment) {
+            return response()->json(['message' => 'Assessment record not found.'], 404);
+        }
+
+        $reopened = $this->workflow->reopenRejected($assessment, $request->user());
+
+        return response()->json($reopened);
+    }
+
+    /**
      * Authorize final assessment & generate Tax Declaration (Assessor).
      */
     public function authorizeAssessment(Request $request, Application $application): JsonResponse
@@ -536,6 +650,8 @@ class AssessmentController extends Controller
      */
     public function reassessments(Application $application): JsonResponse
     {
+        $this->authorize('view', $application);
+
         $reassessments = $application->reassessments()
             ->with(['creator:id,full_name', 'approver:id,full_name'])
             ->orderByDesc('created_at')
@@ -549,6 +665,8 @@ class AssessmentController extends Controller
      */
     public function previewReassessment(Request $request, Application $application): JsonResponse
     {
+        $this->authorize('view', $application);
+
         $assessment = $application->assessment;
         if (!$assessment) {
             return response()->json(['message' => 'Assessment not found.'], 404);

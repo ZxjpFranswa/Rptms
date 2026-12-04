@@ -128,18 +128,19 @@ class ApplicationWorkflowTest extends TestCase
             ->assertJsonPath('meta.total', 1)
             ->assertJsonPath('data.0.pin', '026-20-0001-001-01');
 
-        // Audit logs record both Application activation and Property Master establishment
+        // Audit logs record both Application activation/TD issuance and Property Master establishment
         $this->assertDatabaseHas('audit_logs', [
             'entity_type' => 'Application',
             'entity_id' => $application->id,
             'entity_ref' => $application->intake_ref,
-            'action' => 'Approved & Activated',
+            'action' => 'Approved & Issued Tax Declaration',
         ]);
         $this->assertDatabaseHas('audit_logs', [
             'entity_type' => 'Property',
             'entity_ref' => '026-20-0001-001-01',
             'action' => 'Established Property Master Record',
         ]);
+        $this->assertNotEmpty($response->json('assessmentSummary.tdNumber'));
 
         // Clerk receives notification
         $this->assertDatabaseHas('user_notifications', [
@@ -231,12 +232,21 @@ class ApplicationWorkflowTest extends TestCase
             ->assertJsonPath('documentRefNo', 'AFF-2026-UPDATED')
             ->assertJsonPath('issuedDate', '2026-10-15');
 
-        // 4. Submit Draft -> succeeds and sets verificationStatus = Unverified
+        // 3c. Assign valid BLGF PIN & initialize Draft Appraisal before submitting unified packet
+        $this->patchJson("/api/applications/{$appId}", [
+            'property' => [
+                'pin' => '026-20-0001-01-01', // Also tests 2-digit section PIN acceptance
+            ],
+        ])->assertOk();
+        $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")
+            ->assertOk();
+
+        // 4. Submit Draft -> succeeds and reflects Clerk-verified counter uploads
         $this->postJson("/api/applications/{$appId}/submit")
             ->assertOk()
             ->assertJsonPath('status', ApplicationStatus::UnderReview->value)
             ->assertJsonPath('intakeCompleteness', 'Complete')
-            ->assertJsonPath('verificationStatus', 'Unverified');
+            ->assertJsonPath('verificationStatus', 'Verified');
 
         $this->assertTrue(
             UserNotification::where('user_id', $this->assessor->id)
@@ -244,17 +254,13 @@ class ApplicationWorkflowTest extends TestCase
                 ->exists()
         );
 
-        // 5. Verify Assessor approval + AssessmentController converts 1.7505 hectares -> 17505 sq.m (never 1.75 sq.m!)
+        // 5. Assessor review-by-exception approval (no redundant re-verification needed) & hectares -> 17505 sq.m check
         Sanctum::actingAs($this->assessor);
-        foreach (['Affidavit', 'Survey Plan'] as $docType) {
-            $this->patchJson("/api/applications/{$appId}/documents/".rawurlencode($docType), [
-                'uploadStatus' => 'Verified',
-            ])->assertOk();
-        }
         $this->postJson("/api/applications/{$appId}/approve", [
-            'pin' => '026-20-0001-01-01', // Also tests 2-digit section PIN acceptance
+            'pin' => '026-20-0001-01-01',
             'remarks' => 'Verified untitled agricultural lot',
-        ])->assertOk();
+        ])->assertOk()
+            ->assertJsonPath('assessmentSummary.status', 'Authorized');
 
         Sanctum::actingAs($this->clerk);
         $this->getJson('/api/assessments?search=Reyes')
@@ -323,11 +329,16 @@ class ApplicationWorkflowTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors(['documents']);
 
-        // Upload Authorization (SPA) -> now submission passes
+        // Upload Authorization (SPA), assign BLGF PIN & sync appraisal -> now submission passes
         $this->post("/api/applications/{$appId}/documents", [
             'type' => 'Authorization (SPA)',
             'file' => UploadedFile::fake()->create('spa.pdf', 100, 'application/pdf'),
         ])->assertCreated();
+
+        $this->patchJson("/api/applications/{$appId}", [
+            'property' => ['pin' => '026-20-0002-001-05'],
+        ])->assertOk();
+        $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
 
         $this->postJson("/api/applications/{$appId}/submit")
             ->assertOk()
@@ -399,41 +410,21 @@ class ApplicationWorkflowTest extends TestCase
             ])->assertOk();
         }
 
-        $pmApprovalRemarks = 'Verified registration & exemption claim packet; forward to Appraisal.';
+        $pmApprovalRemarks = 'Verified registration & exemption claim packet; issued Taxable TD.';
         $approved = $this->postJson("/api/applications/{$application->id}/approve", [
             'remarks' => $pmApprovalRemarks,
             'pin' => '026-20-0009-001-01',
         ])->assertOk();
 
-        // Property Master initializes as Taxable (NEVER auto-exempt) while tracking Verified_Claim
+        // Property Master & authorized TD default to Taxable (NEVER auto-exempt) when Assessor did not grant exemption
         $approved
-            ->assertJsonPath('exemptionClaimStatus', ExemptionClaimStatus::VerifiedClaim->value)
+            ->assertJsonPath('exemptionClaimStatus', ExemptionClaimStatus::NotEstablished->value)
             ->assertJsonPath('propertyRecord.taxabilityStatus', 'Taxable')
-            ->assertJsonPath('propertyRecord.exemptionClaimStatus', ExemptionClaimStatus::VerifiedClaim->value);
+            ->assertJsonPath('propertyRecord.exemptionClaimStatus', ExemptionClaimStatus::NotEstablished->value)
+            ->assertJsonPath('assessmentSummary.taxabilityStatus', 'Taxable')
+            ->assertJsonPath('assessmentSummary.status', 'Authorized');
 
-        // Creating a draft assessment without explicit is_taxable defaults to Taxable (not Exempt!)
-        $appFresh = $application->fresh(['property', 'propertyDetail']);
-        /** @var AssessmentWorkflowService $assessmentService */
-        $assessmentService = app(AssessmentWorkflowService::class);
-        $assessment = $assessmentService->saveDraft($appFresh, [
-            'items' => [[
-                'item_type' => 'Land',
-                'classification' => 'Residential',
-                'actual_use' => 'Residential',
-                'area_sqm' => 250,
-                'unit_value' => 1000,
-                'adjustment_factor_pct' => 0,
-            ]],
-        ], $this->clerk);
-
-        $this->assertSame('Taxable', $assessment->taxability_status);
-        $this->assertSame($appFresh->property_id, $assessment->property_id);
-
-        // Authorizing TD must NOT overwrite Property Management approval remarks on Application
-        $assessment = $assessmentService->submitForReview($assessment, $this->clerk);
-        $assessment = $assessmentService->approve($assessment, $this->assessor, 'Appraisal approved');
-        $assessmentService->authorize($assessment, $this->assessor);
-
+        // Unified one-step TD issuance preserves Application approval remarks
         $this->assertSame($pmApprovalRemarks, $application->fresh()->remarks);
     }
 
@@ -528,11 +519,12 @@ class ApplicationWorkflowTest extends TestCase
             'correctionNotes' => 'Attempted without replacing file',
         ])->assertStatus(422)->assertJsonValidationErrors(['documents']);
 
+        // Clerk counter replacement auto-verifies to Verified and archives v1
         $this->post("/api/applications/{$application->id}/documents", [
             'type' => 'Title',
             'file' => UploadedFile::fake()->create('title_clear.pdf', 200, 'application/pdf'),
         ])->assertCreated()
-            ->assertJsonPath('uploadStatus', 'Uploaded')
+            ->assertJsonPath('uploadStatus', 'Verified')
             ->assertJsonPath('version', 2);
 
         $this->assertEquals(
@@ -546,6 +538,10 @@ class ApplicationWorkflowTest extends TestCase
                 ->where('is_current', false)
                 ->count()
         );
+
+        // Verify remaining uploaded doc and ensure appraisal draft exists before resubmitting
+        $this->postJson("/api/applications/{$application->id}/documents/verify-all")->assertOk();
+        $this->postJson("/api/applications/{$application->id}/assessment/sync-from-registration")->assertOk();
 
         $this->postJson("/api/applications/{$application->id}/resubmit", [
             'correctionNotes' => 'Uploaded clear scan of TCT title.',

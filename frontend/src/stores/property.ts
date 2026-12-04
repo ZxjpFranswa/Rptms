@@ -114,6 +114,15 @@ export interface PaginationMeta {
   total: number
 }
 
+export interface BuildingDeclaration {
+  classification: string
+  actualUse: string
+  structuralType: string
+  floors: number | string
+  buildingArea: number | string
+  yearBuilt: number | string
+}
+
 export interface PlantTreeDeclaration {
   plantKind: string
   customPlantKind?: string | null
@@ -185,6 +194,13 @@ export interface PropertyApplication {
     id: string
     status: string
     taxabilityStatus: string
+    exemptionReason?: string | null
+    totalMarketValue?: number
+    totalAssessedValue?: number
+    effectiveYear?: number
+    effectiveQuarter?: number
+    itemsCount?: number
+    unpricedCustomPlantsCount?: number
     tdNumber?: string | null
   } | null
   taxpayer?: {
@@ -216,6 +232,7 @@ export interface PropertyApplication {
     propertyDescription?: string
     totalArea: string
     areaUnit?: 'sq.m' | 'hectares'
+    totalAreaSqm?: number
     surveyNumber?: string
     cadastralLotNo?: string
     blockNo?: string
@@ -243,7 +260,10 @@ export interface PropertyApplication {
     floors?: string
     buildingArea?: string
     yearBuilt?: number | string | null
+    buildings?: BuildingDeclaration[]
+    declaredBuildingCount?: number
     plantsTrees?: PlantTreeDeclaration[]
+    declaredPlantsTreesCount?: number
     pinStatus?: string
     mappingReference?: string
     ocularInspectionDate?: string

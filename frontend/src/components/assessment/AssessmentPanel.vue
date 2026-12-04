@@ -12,7 +12,10 @@
           </span>
         </div>
         <p v-if="!assessment && role === 'assessor'" class="text-sm text-gray-500">
-          The clerk has not prepared an assessment for this property yet.
+          Awaiting Assessment Clerk submission. The Clerk prepares the appraisal draft before forwarding the packet for review.
+        </p>
+        <p v-else-if="assessment?.status === 'Draft' && role === 'assessor'" class="text-sm text-gray-500">
+          Awaiting Assessment Clerk submission. This appraisal is still in Draft.
         </p>
       </div>
 
@@ -24,11 +27,22 @@
         <p class="mt-1">{{ assessment.remarks }}</p>
       </div>
       <div
-        v-if="assessment?.status === 'Rejected' && assessment.remarks"
-        class="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-900"
+        v-if="assessment?.status === 'Rejected'"
+        class="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
       >
-        <p class="font-semibold">Rejected</p>
-        <p class="mt-1">{{ assessment.remarks }}</p>
+        <div>
+          <p class="font-semibold">Rejected</p>
+          <p v-if="assessment.remarks" class="mt-1">{{ assessment.remarks }}</p>
+        </div>
+        <button
+          v-if="canReopenRejected"
+          type="button"
+          :disabled="busy"
+          class="px-3.5 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 rounded-lg whitespace-nowrap self-start sm:self-center transition"
+          @click="reopenRejected"
+        >
+          {{ busy ? 'Reopening...' : 'Reopen as Draft' }}
+        </button>
       </div>
 
       <!-- Advisory Exemption Claim Banner (Never auto-exempts) -->
@@ -66,12 +80,12 @@
             <p class="text-xl font-bold mt-1">{{ peso(taxSummary?.total_annual_tax ?? (totals.av * 0.02)) }}</p>
             <p class="text-[11px] opacity-75 mt-0.5">Q1-Q4: {{ peso(taxSummary?.quarterly_installment ?? ((totals.av * 0.02) / 4)) }}/qtr</p>
           </div>
-          <div class="rounded-xl p-4 bg-white border border-gray-200 shadow-sm flex flex-col justify-between">
+          <div class="rounded-xl p-4 bg-white border border-gray-200 shadow-sm flex flex-col justify-between gap-2">
             <div>
               <p class="text-xs uppercase tracking-wide text-gray-500 font-medium">Taxability</p>
-              <label v-if="canEdit" class="flex items-center gap-2 mt-1.5 text-sm font-medium text-gray-800">
+              <label v-if="canEditTaxability" class="flex items-center gap-2 mt-1.5 text-sm font-medium text-gray-800 cursor-pointer">
                 <input v-model="form.is_taxable" type="checkbox" class="w-4 h-4 rounded text-primary-600" />
-                Taxable
+                <span>{{ form.is_taxable ? 'Taxable' : 'Exempt (RA 7160 Sec. 234)' }}</span>
               </label>
               <p v-else class="text-base font-bold mt-1" :class="form.is_taxable ? 'text-gray-900' : 'text-amber-700'">
                 {{ form.is_taxable ? 'Taxable' : 'Exempt' }}
@@ -80,10 +94,19 @@
             <input
               v-if="!form.is_taxable"
               v-model="form.exemption_reason"
-              :disabled="!canEdit"
-              placeholder="Legal basis for exemption"
-              class="mt-2 w-full px-2.5 py-1 border border-gray-300 rounded text-xs disabled:bg-gray-50"
+              :disabled="!canEditTaxability"
+              placeholder="Legal basis (RA 7160 Sec. 234)"
+              class="w-full px-2.5 py-1 border border-gray-300 rounded text-xs disabled:bg-gray-50"
             />
+            <button
+              v-if="canAssessorUpdateTaxability && taxabilityDirty"
+              type="button"
+              :disabled="busy || (!form.is_taxable && !form.exemption_reason.trim())"
+              class="w-full px-2.5 py-1.5 text-xs font-semibold text-white bg-primary-700 hover:bg-primary-800 disabled:opacity-50 rounded-lg transition"
+              @click="saveAssessorTaxability"
+            >
+              {{ busy ? 'Saving...' : 'Save Taxability' }}
+            </button>
           </div>
         </div>
 
@@ -119,8 +142,8 @@
           <div class="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
             <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
               <label class="text-sm">
-                <span class="block font-medium text-gray-700 mb-1">PIN</span>
-                <input v-model="form.pin" :disabled="!canEdit" class="field" />
+                <span class="block font-medium text-gray-700 mb-1">PIN (Locked to Registration)</span>
+                <input v-model="form.pin" disabled class="field font-mono bg-gray-50" />
               </label>
               <label class="text-sm">
                 <span class="block font-medium text-gray-700 mb-1">ARP Number</span>
@@ -296,7 +319,21 @@
                   </label>
                   <label class="text-sm">
                     <span class="lbl">Structural Type</span>
-                    <div class="field bg-gray-50">{{ item.details?.structural_type || 'Not set' }}</div>
+                    <select
+                      :value="item.details?.structural_type ?? ''"
+                      :disabled="!canEdit"
+                      class="field"
+                      @change="setBuildingStructuralType(item, ($event.target as HTMLSelectElement).value)"
+                    >
+                      <option value="" disabled>Select structural type</option>
+                      <option
+                        v-if="item.details?.structural_type && !buildingStructuralTypes.includes(item.details.structural_type)"
+                        :value="item.details.structural_type"
+                      >
+                        {{ item.details.structural_type }}
+                      </option>
+                      <option v-for="st in buildingStructuralTypes" :key="st" :value="st">{{ st }}</option>
+                    </select>
                   </label>
                   <label class="text-sm">
                     <span class="lbl">Total Floor Area (all storeys) (sq.m)</span>
@@ -438,16 +475,38 @@
                   <span class="lbl">
                     Unit Value (₱{{ item.item_type === 'Plants/Trees' ? '/tree' : '/sq.m' }})
                   </span>
-                  <div class="relative">
+                  <div class="relative flex items-center gap-1.5">
                     <input
                       v-model.number="item.unit_value"
                       type="number"
                       min="0"
                       step="0.01"
-                      :disabled="item.item_type === 'Plants/Trees' ? !canEditPlantUnitValue : !canEdit"
+                      :disabled="
+                        item.item_type === 'Plants/Trees'
+                          ? !(canPriceCustomPlants && item.details?.plant_kind === 'Other')
+                          : !canEdit
+                      "
                       class="field font-semibold"
                       @input="item.item_type === 'Plants/Trees' && onPlantUnitValueChange(item)"
+                      @blur="
+                        item.item_type === 'Plants/Trees' &&
+                        item.details?.plant_kind === 'Other' &&
+                        persistCustomPlantPricing(item)
+                      "
                     />
+                    <button
+                      v-if="
+                        item.item_type === 'Plants/Trees' &&
+                        item.details?.plant_kind === 'Other' &&
+                        canPriceCustomPlants
+                      "
+                      type="button"
+                      :disabled="busy || Number(item.unit_value) <= 0"
+                      class="px-2.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg whitespace-nowrap transition"
+                      @click="persistCustomPlantPricing(item)"
+                    >
+                      Save
+                    </button>
                     <span
                       v-if="item.item_type === 'Plants/Trees' && item.details?.plant_kind !== 'Other'"
                       class="absolute right-2 top-2 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
@@ -458,9 +517,16 @@
                   </div>
                   <p
                     v-if="item.item_type === 'Plants/Trees' && item.details?.plant_kind === 'Other'"
-                    class="text-xs text-gray-500 mt-1"
+                    class="text-xs mt-1"
+                    :class="Number(item.unit_value) <= 0 ? 'text-amber-700 font-semibold' : 'text-gray-500'"
                   >
-                    Enter a custom unit value as an administrator.
+                    {{
+                      canPriceCustomPlants
+                        ? Number(item.unit_value) <= 0
+                          ? 'Assessor Action Required: Enter a positive unit value per tree/hill before approving.'
+                          : 'Custom species unit value set by Municipal Assessor.'
+                        : 'Custom species — unit value will be priced by the Municipal Assessor during review.'
+                    }}
                   </p>
                 </label>
 
@@ -585,11 +651,22 @@
           <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
 
           <!-- Clerk action buttons -->
-          <div v-if="canSave" class="flex flex-wrap gap-3 pt-2">
-            <button type="button" class="btn-secondary" :disabled="busy" @click="save">Save Draft</button>
-            <button v-if="canEdit" type="button" class="btn-primary" :disabled="busy || !form.items.length" @click="saveAndSubmit">
+          <div v-if="canSave" class="flex flex-wrap items-center gap-3 pt-2">
+            <button type="button" class="btn-primary" :disabled="busy" @click="save">
+              {{ embeddedInWizard ? 'Save Appraisal Draft' : 'Save Draft' }}
+            </button>
+            <button
+              v-if="canEdit && !embeddedInWizard"
+              type="button"
+              class="btn-secondary"
+              :disabled="busy || !form.items.length"
+              @click="saveAndSubmit"
+            >
               Save &amp; Submit for Review
             </button>
+            <span v-if="embeddedInWizard" class="text-xs text-gray-500">
+              Save your appraisal draft, then click <strong>Next</strong> below to review &amp; submit the complete packet.
+            </span>
           </div>
         </div>
 
@@ -793,22 +870,80 @@
               </div>
             </div>
 
+            <div
+              v-if="registrationRecord.technical?.buildings?.length"
+              class="pt-4 border-t border-gray-100 space-y-2"
+            >
+              <p class="text-xs font-bold uppercase tracking-wide text-purple-800">
+                Declared Buildings / Improvements ({{ registrationRecord.technical.buildings.length }})
+              </p>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                <div
+                  v-for="(bldg, idx) in registrationRecord.technical.buildings"
+                  :key="idx"
+                  class="p-3 rounded-lg border border-purple-200 bg-purple-50/40"
+                >
+                  <p class="font-bold text-purple-900">Building #{{ idx + 1 }} · {{ bldg.structuralType || 'Unspecified' }}</p>
+                  <p class="text-gray-600 mt-0.5">
+                    {{ bldg.classification || registrationRecord.property?.landClassification }} ·
+                    {{ bldg.buildingArea || 0 }} sq.m · {{ bldg.floors || 1 }} storey(s)
+                    <template v-if="bldg.yearBuilt"> · Built {{ bldg.yearBuilt }}</template>
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div
+              v-if="registrationRecord.technical?.plantsTrees?.length"
+              class="pt-4 border-t border-gray-100 space-y-2"
+            >
+              <p class="text-xs font-bold uppercase tracking-wide text-emerald-800">
+                Declared Plants / Trees ({{ registrationRecord.technical.plantsTrees.length }})
+              </p>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                <div
+                  v-for="(plant, idx) in registrationRecord.technical.plantsTrees"
+                  :key="idx"
+                  class="p-3 rounded-lg border border-emerald-200 bg-emerald-50/40"
+                >
+                  <p class="font-bold text-emerald-900">
+                    {{ plant.plantKind === 'Other' ? (plant.customPlantKind || 'Other') : plant.plantKind }} × {{ plant.quantity }}
+                  </p>
+                  <p class="text-gray-600 mt-0.5">
+                    Age: {{ plant.ageBracket }} · {{ plant.bearingStatus }}
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div class="pt-4 border-t border-gray-100 space-y-2.5">
               <p class="text-xs font-bold uppercase tracking-wide text-gray-600">
-                Verified Supporting Documents ({{ verifiedRegistrationDocs.length }})
+                Uploaded Supporting Documents ({{ uploadedRegistrationDocs.length }})
               </p>
-              <div v-if="verifiedRegistrationDocs.length === 0" class="text-xs text-gray-500">
-                No verified supporting documents attached to this registration.
+              <div v-if="uploadedRegistrationDocs.length === 0" class="text-xs text-gray-500">
+                No supporting documents attached to this registration.
               </div>
               <div v-else class="divide-y divide-gray-100 border border-gray-200 rounded-lg overflow-hidden">
                 <div
-                  v-for="doc in verifiedRegistrationDocs"
+                  v-for="doc in uploadedRegistrationDocs"
                   :key="doc.type"
                   class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-gray-50"
                 >
                   <div class="min-w-0">
                     <p class="font-semibold text-gray-900">
                       {{ doc.type }}
+                      <span
+                        class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                        :class="
+                          doc.uploadStatus === 'Verified'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : doc.uploadStatus === 'Rejected'
+                              ? 'bg-red-50 text-red-700'
+                              : 'bg-blue-50 text-blue-700'
+                        "
+                      >
+                        {{ doc.uploadStatus }}
+                      </span>
                       <span v-if="doc.isCertifiedTrueCopy" class="ml-1 px-1.5 py-0.5 rounded text-[10px] bg-emerald-50 text-emerald-700 font-semibold">CTC</span>
                     </p>
                     <p class="text-gray-500 truncate">
@@ -837,9 +972,9 @@
           @close="previewRegDoc = null"
         />
 
-        <!-- Assessor actions -->
+        <!-- Assessor actions (hidden when embedded in unified PropertyReview screen) -->
         <div
-          v-if="role === 'assessor' && assessment && ['UnderReview', 'Approved'].includes(assessment.status)"
+          v-if="!hideDecisionPanel && role === 'assessor' && assessment && ['UnderReview', 'Approved'].includes(assessment.status)"
           class="rounded-xl border border-gray-200 bg-gray-50 p-5 space-y-4"
         >
           <h4 class="font-bold text-gray-900">
@@ -1021,7 +1156,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { actualUseOptions, buildingStructuralTypes, landClassifications, landSubClassifications, plantBearingStatuses } from '@/constants/assessment'
+import {
+  actualUseOptions,
+  buildingStructuralTypes,
+  landClassifications,
+  landSubClassifications,
+  plantBearingStatuses,
+  plantSpeciesOptions,
+} from '@/constants/assessment'
 import {
   approveAssessmentApi,
   authorizeAssessmentApi,
@@ -1032,7 +1174,10 @@ import {
   fetchSmvApi,
   lookupPlantPriceApi,
   rejectAssessmentApi,
+  reopenAssessmentApi,
   returnAssessmentApi,
+  saveAssessmentTaxabilityApi,
+  saveCustomPlantPricingApi,
   saveLandPriceModifiersApi,
   saveBuildingPricingApi,
   saveAssessmentApi,
@@ -1049,7 +1194,7 @@ import {
 } from '@/services/assessmentsApi'
 import { parseApiError } from '@/services/apiError'
 import { fetchApplication } from '@/services/applicationsApi'
-import type { PlantTreeDeclaration, PropertyApplication, PropertyDocument } from '@/stores/property'
+import type { BuildingDeclaration, PlantTreeDeclaration, PropertyApplication, PropertyDocument } from '@/stores/property'
 import LandPhotosGallery from '@/components/assessment/LandPhotosGallery.vue'
 import ReassessmentModal from '@/components/assessment/ReassessmentModal.vue'
 import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
@@ -1057,6 +1202,8 @@ import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
 interface Props {
   applicationId: string
   role: 'clerk' | 'assessor' | 'admin'
+  embeddedInWizard?: boolean
+  hideDecisionPanel?: boolean
   barangay?: string
   defaultPin?: string
   defaultArp?: string
@@ -1069,6 +1216,7 @@ interface Props {
   defaultBuildingArea?: number
   defaultBuildingStoreys?: number
   defaultBuildingYearBuilt?: number
+  defaultBuildings?: BuildingDeclaration[]
   defaultPlantsTrees?: PlantTreeDeclaration[]
   taxExempt?: boolean
   exemptionClaimStatus?: string
@@ -1079,6 +1227,8 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  embeddedInWizard: false,
+  hideDecisionPanel: false,
   barangay: '',
   defaultPin: '',
   defaultArp: '',
@@ -1091,6 +1241,7 @@ const props = withDefaults(defineProps<Props>(), {
   defaultBuildingArea: 0,
   defaultBuildingStoreys: 1,
   defaultBuildingYearBuilt: 0,
+  defaultBuildings: () => [],
   defaultPlantsTrees: () => [],
   taxExempt: false,
   exemptionClaimStatus: 'None',
@@ -1102,29 +1253,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{ (e: 'changed'): void }>()
 
-const plantSpeciesList = [
-  'Coconut',
-  'Mango',
-  'Banana',
-  'Abaca',
-  'Cacao',
-  'Coffee',
-  'Pili',
-  'Calamansi',
-  'Papaya',
-  'Pineapple',
-  'Jackfruit',
-  'Lanzones',
-  'Rambutan',
-  'Guava',
-  'Santol',
-  'Guyabano',
-  'Narra',
-  'Mahogany',
-  'Gmelina',
-  'Bamboo',
-  'Rubber',
-]
+const plantSpeciesList = plantSpeciesOptions
 const plantAgeBrackets = [
   '0-10 years',
   '10-20 years',
@@ -1156,10 +1285,8 @@ const taxSummary = ref<TaxSummary | null>(null)
 const activePanelTab = ref<'items' | 'summary' | 'photos' | 'reassessment' | 'registration'>('items')
 const registrationRecord = ref<PropertyApplication | null>(null)
 const previewRegDoc = ref<PropertyDocument | null>(null)
-const verifiedRegistrationDocs = computed(() =>
-  (registrationRecord.value?.documents ?? []).filter(
-    (d) => d.fileName && d.uploadStatus === 'Verified',
-  ),
+const uploadedRegistrationDocs = computed(() =>
+  (registrationRecord.value?.documents ?? []).filter((d) => !!d.fileName),
 )
 const showPriceValueModal = ref(false)
 const priceValueItemIndex = ref(0)
@@ -1177,13 +1304,38 @@ const priceModifierGroups = ref<Array<{ label: string; fields: PriceModifierFiel
 const priceModifierFields = computed(() => priceModifierGroups.value.flatMap((group) => group.fields))
 const priceModifierDraft = reactive<Record<PriceModifierKey, number>>({ manual_adjustment: 0 })
 
-const panelTabs = computed(() => [
-  { id: 'items' as const, label: 'Appraisal & Items', badge: `${form.items.length}` },
-  { id: 'summary' as const, label: 'Valuation & Tax Summary' },
-  { id: 'photos' as const, label: 'Pictures of Land' },
-  { id: 'reassessment' as const, label: 'Reassessment (Price Changes)', badge: assessment.value?.reassessments?.length ? `${assessment.value.reassessments.length}` : undefined },
-  { id: 'registration' as const, label: 'Registration & Docs', badge: verifiedRegistrationDocs.value.length ? `${verifiedRegistrationDocs.value.length}` : undefined },
-])
+const panelTabs = computed(() => {
+  const list: Array<{
+    id: 'items' | 'summary' | 'photos' | 'reassessment' | 'registration'
+    label: string
+    badge?: string
+  }> = [
+    { id: 'items', label: 'Appraisal & Items', badge: `${form.items.length}` },
+    { id: 'summary', label: 'Valuation & Tax Summary' },
+  ]
+  if (!props.embeddedInWizard) {
+    list.push({ id: 'photos', label: 'Pictures of Land' })
+  }
+  if (assessment.value?.status === 'Authorized') {
+    list.push({
+      id: 'reassessment',
+      label: 'Reassessment (Price Changes)',
+      badge: assessment.value?.reassessments?.length
+        ? `${assessment.value.reassessments.length}`
+        : undefined,
+    })
+  }
+  if (!props.embeddedInWizard && !props.hideDecisionPanel) {
+    list.push({
+      id: 'registration',
+      label: 'Registration & Docs',
+      badge: uploadedRegistrationDocs.value.length
+        ? `${uploadedRegistrationDocs.value.length}`
+        : undefined,
+    })
+  }
+  return list
+})
 
 const groupModifierSchedule = (schedule: ModifierScheduleEntry[]) => {
   const grouped = new Map<string, PriceModifierField[]>()
@@ -1219,15 +1371,34 @@ const canEdit = computed(
     props.role === 'clerk' &&
     (!assessment.value || ['Draft', 'Returned'].includes(assessment.value.status)),
 )
-const canEditPlantUnitValue = computed(
-  () =>
-    props.role === 'admin' &&
-    assessment.value &&
-    ['Draft', 'Returned'].includes(assessment.value.status),
+const canPriceCustomPlants = computed(
+  () => props.role === 'assessor' && assessment.value?.status === 'UnderReview',
 )
-const canSave = computed(() => canEdit.value || canEditPlantUnitValue.value)
+const canAssessorUpdateTaxability = computed(
+  () => props.role === 'assessor' && assessment.value?.status === 'UnderReview',
+)
+const canEditTaxability = computed(
+  () => canEdit.value || canAssessorUpdateTaxability.value,
+)
+const taxabilityDirty = computed(() => {
+  if (!assessment.value) return false
+  const savedIsTaxable = assessment.value.taxability_status === 'Taxable'
+  const savedReason = (assessment.value.exemption_reason ?? '').trim()
+  return (
+    form.is_taxable !== savedIsTaxable ||
+    (!form.is_taxable && form.exemption_reason.trim() !== savedReason)
+  )
+})
+const canReopenRejected = computed(
+  () =>
+    assessment.value?.status === 'Rejected' &&
+    ['clerk', 'assessor'].includes(props.role) &&
+    (assessment.value?.application_status === 'Active' ||
+      registrationRecord.value?.status === 'Active'),
+)
+const canSave = computed(() => canEdit.value)
 const canAdjustLandPrice = computed(
-  () => ['assessor', 'admin'].includes(props.role) && assessment.value?.status === 'UnderReview',
+  () => props.role === 'assessor' && assessment.value?.status === 'UnderReview',
 )
 const canAdjustBuildingPricing = computed(() => canAdjustLandPrice.value)
 const landItems = computed(() => form.items.filter((item) => item.item_type === 'Land'))
@@ -1286,7 +1457,7 @@ const applyPriceValue = async () => {
   }
   for (const field of priceModifierFields.value) {
     const value = Number(priceModifierDraft[field.key]) || 0
-    if (value < field.min || value > field.max) {
+    if (value !== 0 && (value < field.min || value > field.max)) {
       priceValueError.value = `${field.label} must be between ${field.min}% and ${field.max}%.`
       return
     }
@@ -1377,40 +1548,47 @@ const resolvedDefaultActualUse = () => {
   return 'Residential'
 }
 
+const buildingItemFromDeclaration = (bldg?: Partial<BuildingDeclaration>): AssessmentItemInput => {
+  const structuralType = normalizeBuildingType(
+    bldg?.structuralType || props.defaultBuildingType || buildingStructuralTypes[0],
+  )
+  const schedule = buildingScheduleRateForType(structuralType)
+  const bldgClass = bldg?.classification || props.defaultBuildingClassification || props.defaultClassification
+  const rawActualUse = bldg?.actualUse || props.defaultBuildingActualUse
+  const bldgActualUse =
+    rawActualUse && actualUseOptions.includes(rawActualUse)
+      ? rawActualUse
+      : actualUseOptions.includes(bldgClass)
+        ? bldgClass
+        : resolvedDefaultActualUse()
+  const yearBuilt = Number(bldg?.yearBuilt ?? props.defaultBuildingYearBuilt) || 0
+  const ageYears = yearBuilt >= 1800 && yearBuilt <= currentYear ? Math.max(0, currentYear - yearBuilt) : 0
+  const depreciation = Math.min(
+    ageYears * (schedule?.annual_depreciation_pct ?? 0),
+    schedule?.maximum_depreciation_pct ?? 80,
+  )
+  return {
+    item_type: 'Building',
+    classification: bldgClass,
+    actual_use: bldgActualUse,
+    area_sqm: Number(bldg?.buildingArea ?? props.defaultBuildingArea) || 0,
+    unit_value: schedule?.unit_value ?? 0,
+    adjustment_factor_pct: 0,
+    details: {
+      structural_type: structuralType,
+      number_of_storeys: Math.max(1, Number(bldg?.floors ?? props.defaultBuildingStoreys) || 1),
+      year_built: yearBuilt,
+      age_years: ageYears,
+      depreciation_pct: depreciation,
+      manual_unit_value: false,
+      manual_depreciation: false,
+    },
+  }
+}
+
 const blankItem = (type: ItemType): AssessmentItemInput => {
   if (type === 'Building') {
-    const structuralType = normalizeBuildingType(props.defaultBuildingType || buildingStructuralTypes[0])
-    const schedule = buildingScheduleRateForType(structuralType)
-    const bldgClass = props.defaultBuildingClassification || props.defaultClassification
-    const bldgActualUse =
-      props.defaultBuildingActualUse && actualUseOptions.includes(props.defaultBuildingActualUse)
-        ? props.defaultBuildingActualUse
-        : actualUseOptions.includes(bldgClass)
-          ? bldgClass
-          : resolvedDefaultActualUse()
-    const yearBuilt = Number(props.defaultBuildingYearBuilt) || 0
-    const ageYears = yearBuilt >= 1800 && yearBuilt <= currentYear ? Math.max(0, currentYear - yearBuilt) : 0
-    const depreciation = Math.min(
-      ageYears * (schedule?.annual_depreciation_pct ?? 0),
-      schedule?.maximum_depreciation_pct ?? 80,
-    )
-    return {
-      item_type: 'Building',
-      classification: bldgClass,
-      actual_use: bldgActualUse,
-      area_sqm: Number(props.defaultBuildingArea) || 0,
-      unit_value: schedule?.unit_value ?? 0,
-      adjustment_factor_pct: 0,
-      details: {
-        structural_type: structuralType,
-        number_of_storeys: Math.max(1, Number(props.defaultBuildingStoreys) || 1),
-        year_built: yearBuilt,
-        age_years: ageYears,
-        depreciation_pct: depreciation,
-        manual_unit_value: false,
-        manual_depreciation: false,
-      },
-    }
+    return buildingItemFromDeclaration()
   }
 
   if (type === 'Plants/Trees') {
@@ -1501,6 +1679,16 @@ const updateBuildingDepreciationSuggestion = (item: AssessmentItemInput) => {
   }
 }
 
+const setBuildingStructuralType = (item: AssessmentItemInput, value: string) => {
+  const normalized = normalizeBuildingType(value)
+  item.details = { ...(item.details ?? {}), structural_type: normalized }
+  const schedule = buildingScheduleRateForType(normalized)
+  if (schedule && !item.details?.manual_unit_value && !hasFloorValuations(item)) {
+    item.unit_value = schedule.unit_value
+  }
+  updateBuildingDepreciationSuggestion(item)
+}
+
 const setBuildingStoreys = (item: AssessmentItemInput, value: string) => {
   item.details = { ...(item.details ?? {}), number_of_storeys: Number(value) || 0 }
   if (hasFloorValuations(item)) syncBuildingFloorRows(item)
@@ -1563,6 +1751,9 @@ const toggleFloorValuations = (item: AssessmentItemInput, enabled: boolean) => {
     delete details.floor_valuations
     item.details = details
     item.unit_value = buildingScheduleRate(item)?.unit_value ?? (Number(item.unit_value) || 0)
+    if (canAdjustBuildingPricing.value) {
+      void persistBuildingPricing(item)
+    }
   }
   buildingPricingError.value = ''
 }
@@ -1653,10 +1844,46 @@ const onPlantQuantityChange = (item: AssessmentItemInput) => {
 }
 
 const onPlantUnitValueChange = (item: AssessmentItemInput) => {
-  if (canEditPlantUnitValue.value) {
+  if (canPriceCustomPlants.value && item.details?.plant_kind === 'Other') {
     item.details = { ...(item.details ?? {}), manual_unit_value: true }
   }
 }
+
+const persistCustomPlantPricing = async (item: AssessmentItemInput) => {
+  if (!canPriceCustomPlants.value || !item.id || item.details?.plant_kind !== 'Other') return
+  const uv = Number(item.unit_value) || 0
+  if (uv <= 0) return
+  busy.value = true
+  error.value = ''
+  try {
+    assessment.value = await saveCustomPlantPricingApi(props.applicationId, [
+      {
+        id: item.id,
+        unit_value: uv,
+        custom_plant_kind: String(item.details?.custom_plant_kind || '').trim() || undefined,
+      },
+    ])
+    emit('changed')
+    await recalc()
+  } catch (e) {
+    error.value = parseApiError(e).message
+  } finally {
+    busy.value = false
+  }
+}
+
+const saveAssessorTaxability = () =>
+  run(async () => {
+    await saveAssessmentTaxabilityApi(props.applicationId, {
+      is_taxable: form.is_taxable,
+      exemption_reason: form.is_taxable ? null : form.exemption_reason.trim(),
+    })
+  })
+
+const reopenRejected = () =>
+  run(async () => {
+    await reopenAssessmentApi(props.applicationId)
+  })
 
 // Automatic price lookup for plants and trees based on species and age
 const autoPricePlant = async (item: AssessmentItemInput) => {
@@ -1743,7 +1970,11 @@ const applyAssessment = (a: Assessment | null) => {
     form.is_taxable = true
     form.exemption_reason = props.exemptionNotes ?? ''
     const initialItems: AssessmentItemInput[] = [blankItem('Land')]
-    if ((props.defaultBuildingArea ?? 0) > 0 || (props.defaultBuildingType ?? '').trim() !== '') {
+    if ((props.defaultBuildings ?? []).length > 0) {
+      for (const bldg of props.defaultBuildings ?? []) {
+        initialItems.push(buildingItemFromDeclaration(bldg))
+      }
+    } else if ((props.defaultBuildingArea ?? 0) > 0 || (props.defaultBuildingType ?? '').trim() !== '') {
       initialItems.push(blankItem('Building'))
     }
     const plantItemsToPrice: AssessmentItemInput[] = []
@@ -1809,7 +2040,14 @@ watch(
     form.effective_year,
   ],
   () => {
-    if (!canEdit.value && !canEditPlantUnitValue.value && assessment.value) return
+    if (
+      !canEdit.value &&
+      !canPriceCustomPlants.value &&
+      !canAssessorUpdateTaxability.value &&
+      assessment.value
+    ) {
+      return
+    }
     clearTimeout(timer)
     timer = setTimeout(recalc, 300)
   },

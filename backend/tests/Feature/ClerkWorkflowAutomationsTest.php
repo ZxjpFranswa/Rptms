@@ -155,8 +155,25 @@ class ClerkWorkflowAutomationsTest extends TestCase
         $app = Application::findOrFail($appId);
         $this->assertTrue((bool) $app->prior_record_search_confirmed);
 
-        // Automated pre-intake screening reports 'ready' (100%)
+        // Automated pre-intake screening reports 'needs_review' until Clerk verifies docs, assigns PIN & syncs appraisal
         Sanctum::actingAs($this->clerk);
+        $this->getJson("/api/applications/{$appId}/intake-screening")
+            ->assertOk()
+            ->assertJsonPath('verdict', 'needs_review')
+            ->assertJsonPath('canFastTrack', false);
+
+        // Clerk verifies uploaded docs, assigns BLGF PIN, and initializes appraisal draft
+        $pinRes = $this->getJson('/api/applications/suggest-pin?barangay=Bell%20(Poblacion)')->assertOk();
+        $this->patchJson("/api/applications/{$appId}", [
+            'property' => [
+                'pin' => $pinRes->json('pin'),
+                'arpNumber' => $pinRes->json('arpNumber'),
+            ],
+        ])->assertOk();
+        $this->postJson("/api/applications/{$appId}/documents/verify-all")->assertOk();
+        $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
+
+        // Automated screening now reports 'ready' (100%)
         $this->getJson("/api/applications/{$appId}/intake-screening")
             ->assertOk()
             ->assertJsonPath('verdict', 'ready')
@@ -169,11 +186,12 @@ class ClerkWorkflowAutomationsTest extends TestCase
             ->assertJsonPath('pendingIntake', 1)
             ->assertJsonPath('readyForFastTrack', 1);
 
-        // 1-Click Fast-Track advances straight to Under_Review without editing in wizard
+        // Fast-Track forwards the complete packet (with verified docs & appraisal) to Under_Review
         $this->postJson("/api/applications/{$appId}/fast-track")
             ->assertOk()
             ->assertJsonPath('status', ApplicationStatus::UnderReview->value)
-            ->assertJsonPath('lastAction', 'Fast-Tracked to Assessor');
+            ->assertJsonPath('verificationStatus', 'Verified')
+            ->assertJsonPath('lastAction', 'Fast-Tracked Complete Packet');
 
         // Receiving slip was auto-archived and is accessible via notices API
         $noticesRes = $this->getJson("/api/applications/{$appId}/notices")->assertOk();
@@ -182,7 +200,7 @@ class ClerkWorkflowAutomationsTest extends TestCase
         $this->get($firstNoticeUrl)->assertOk();
     }
 
-    public function test_zero_touch_auto_forward_setting_routes_clean_online_filings_straight_to_assessor(): void
+    public function test_online_filings_remain_pending_intake_for_clerk_pin_and_appraisal_even_when_legacy_auto_forward_enabled(): void
     {
         Setting::query()->updateOrCreate(
             ['key' => 'rptms'],
@@ -199,8 +217,7 @@ class ClerkWorkflowAutomationsTest extends TestCase
         Sanctum::actingAs($this->taxpayerUser);
         $this->postJson("/api/portal/declarations/{$appId}/submit", ['attested' => true])
             ->assertOk()
-            ->assertJsonPath('status', ApplicationStatus::UnderReview->value)
-            ->assertJsonPath('lastAction', 'Auto-Forwarded to Assessor');
+            ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
 
         Mail::assertSent(RptmsNotificationMail::class);
     }
@@ -320,31 +337,34 @@ class ClerkWorkflowAutomationsTest extends TestCase
         Sanctum::actingAs($this->taxpayerUser);
         $this->postJson("/api/portal/declarations/{$appId}/submit", ['attested' => true])->assertOk();
 
-        // Clerk fast-tracks to Assessor
+        // Clerk assigns BLGF PIN, verifies all docs, syncs appraisal draft (Land + Building + Plants), and forwards
         Sanctum::actingAs($this->clerk);
+        $pinRes = $this->getJson('/api/applications/suggest-pin?barangay=Bell%20(Poblacion)')->assertOk();
+        $this->patchJson("/api/applications/{$appId}", [
+            'property' => [
+                'pin' => $pinRes->json('pin'),
+                'arpNumber' => $pinRes->json('arpNumber'),
+            ],
+        ])->assertOk();
+        $this->postJson("/api/applications/{$appId}/documents/verify-all")->assertOk();
+        $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
         $this->postJson("/api/applications/{$appId}/fast-track")->assertOk();
 
-        // Assessor verifies all 4 required documents and approves using auto-suggested PIN
+        // Assessor reviews by exception and approves + issues TD in one step (no re-verification of Clerk-verified docs)
         Sanctum::actingAs($this->assessor);
-        $pinRes = $this->getJson('/api/applications/suggest-pin?barangay=Bell%20(Poblacion)')->assertOk();
-
-        foreach (['Title', 'Survey Plan', 'Building Plans', 'Construction Specifications'] as $docType) {
-            $this->patchJson("/api/applications/{$appId}/documents/".rawurlencode($docType), [
-                'uploadStatus' => 'Verified',
-            ])->assertOk();
-        }
-
         $this->postJson("/api/applications/{$appId}/approve", [
             'remarks' => 'Verified land and semi-concrete house.',
             'pin' => $pinRes->json('pin'),
             'arpNumber' => $pinRes->json('arpNumber'),
         ])->assertOk()
-            ->assertJsonPath('status', ApplicationStatus::Active->value);
+            ->assertJsonPath('status', ApplicationStatus::Active->value)
+            ->assertJsonPath('assessmentSummary.status', 'Authorized');
 
-        // Draft Assessment was automatically created with Land + Building + Plants/Trees items!
-        $assessment = Assessment::where('application_id', $appId)->with('items')->first();
+        // Assessment was authorized in one step with Land + Building + Plants/Trees items and an issued TD!
+        $assessment = Assessment::where('application_id', $appId)->with(['items', 'taxDeclaration'])->first();
         $this->assertNotNull($assessment);
-        $this->assertSame('Draft', $assessment->status);
+        $this->assertSame('Authorized', $assessment->status);
+        $this->assertNotNull($assessment->taxDeclaration?->td_number);
         $this->assertSame('Taxable', $assessment->taxability_status);
         $this->assertCount(3, $assessment->items);
 
@@ -394,6 +414,7 @@ class ClerkWorkflowAutomationsTest extends TestCase
                 'contact' => '09176667777',
             ],
             'property' => [
+                'pin' => '026-20-0002-001-88',
                 'titleType' => 'TCT',
                 'titleNumber' => 'TCT-080-2026111404',
                 'propertyKind' => 'Land',
@@ -427,6 +448,9 @@ class ClerkWorkflowAutomationsTest extends TestCase
         ])->assertCreated();
 
         $this->assertNotEmpty($dupRes->json('duplicateWarning'));
+
+        // Initialize draft appraisal so only the identical SHA-256 hash flags verdict = needs_review
+        $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
 
         // Checklist is complete (Title + Survey Plan), but identical file hash flags screening verdict = needs_review
         $this->getJson("/api/applications/{$appId}/intake-screening")

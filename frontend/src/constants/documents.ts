@@ -317,41 +317,92 @@ export const DOCUMENT_DISPLAY_META: Record<string, DocumentDisplayMeta> = {
   },
 }
 
-export function getDocumentDisplayMeta(type: string, titleType?: string | null): DocumentDisplayMeta {
-  const base = DOCUMENT_DISPLAY_META[type]
+export function baseDocumentType(type: string): string {
+  return type.trim().replace(/\s+#\d+$/, '')
+}
+
+export function documentSlotIndex(type: string): number | null {
+  const match = type.trim().match(/\s+#(\d+)$/)
+  if (!match) return null
+  const idx = parseInt(match[1], 10)
+  return Number.isFinite(idx) && idx >= 2 ? idx : null
+}
+
+export function indexedDocumentType(baseType: string, index: number): string {
+  return index <= 1 ? baseType : `${baseType} #${index}`
+}
+
+export function getDocumentDisplayMeta(
+  type: string,
+  titleType?: string | null,
+  counts?: { buildingCount?: number; plantsTreesCount?: number },
+): DocumentDisplayMeta {
+  const baseKey = baseDocumentType(type)
+  const slotIdx = documentSlotIndex(type)
+  const base = DOCUMENT_DISPLAY_META[baseKey]
   const normalized = (titleType || '').trim().toUpperCase()
   const isUntitled = normalized === 'UNTITLED'
 
-  if (type === 'Title' && base) {
+  const fileSuffix = slotIdx !== null ? ` (File #${slotIdx})` : ''
+
+  if (baseKey === 'Title' && base) {
     if (normalized === 'TCT') {
-      return { ...base, displayName: 'Certified True Copy of TCT' }
+      return { ...base, type, displayName: `Certified True Copy of TCT${fileSuffix}` }
     }
     if (normalized === 'OCT') {
-      return { ...base, displayName: 'Certified True Copy of OCT' }
+      return { ...base, type, displayName: `Certified True Copy of OCT${fileSuffix}` }
     }
   }
 
   if (isUntitled && base) {
-    if (type === 'Survey Plan') {
-      return { ...base, shortDescription: "Required to establish the untitled parcel's technical description and adjoining boundaries." }
-    }
-    if (type === 'Deed of Sale') {
+    if (baseKey === 'Survey Plan') {
       return {
         ...base,
-        displayName: 'Deed of Conveyance / Other Supporting Documents',
+        type,
+        displayName: `${base.displayName}${fileSuffix}`,
+        shortDescription: "Required to establish the untitled parcel's technical description and adjoining boundaries.",
+      }
+    }
+    if (baseKey === 'Deed of Sale') {
+      return {
+        ...base,
+        type,
+        displayName: `Deed of Conveyance / Other Supporting Documents${fileSuffix}`,
         shortDescription: 'If the claimant acquired or succeeded to the property through a documented transaction.',
       }
     }
   }
 
-  return (
-    base || {
-      type,
-      displayName: type,
-      shortDescription: 'Supporting registration document.',
-      category: 'supporting',
+  if (base) {
+    let suffix = ''
+    if (base.category === 'building') {
+      if (slotIdx !== null) {
+        suffix = ` (Building #${slotIdx})`
+      } else if ((counts?.buildingCount ?? 1) > 1) {
+        suffix = ' (Building #1)'
+      }
+    } else if (base.category === 'plants') {
+      if (slotIdx !== null) {
+        suffix = ` (Plants/Trees #${slotIdx})`
+      } else if ((counts?.plantsTreesCount ?? 1) > 1) {
+        suffix = ' (Plants/Trees #1)'
+      }
+    } else if (slotIdx !== null) {
+      suffix = fileSuffix
     }
-  )
+    return {
+      ...base,
+      type,
+      displayName: `${base.displayName}${suffix}`,
+    }
+  }
+
+  return {
+    type,
+    displayName: type,
+    shortDescription: 'Supporting registration document.',
+    category: 'supporting',
+  }
 }
 
 /**
@@ -373,9 +424,11 @@ export function requiredDocumentTypesFor(
   isOwnerDeclarant = true,
   checklistVersion = 2,
   propertyKind?: string | null,
+  buildingCount = 1,
 ): string[] {
   const isUntitled = (titleType || '').trim().toLowerCase() === 'untitled'
   const hasBuilding = (propertyKind || 'Land').trim().toLowerCase() === 'land with improvements'
+  const resolvedBuildingCount = hasBuilding ? Math.max(1, Math.min(50, Math.floor(buildingCount) || 1)) : 0
 
   if (checklistVersion <= 1) {
     const legacy = ['Government ID', isUntitled ? 'Affidavit' : 'Title']
@@ -387,9 +440,12 @@ export function requiredDocumentTypesFor(
     ? [...UNTITLED_REQUIRED_DOCUMENT_TYPES]
     : [...TITLED_REQUIRED_DOCUMENT_TYPES]
 
-  if (hasBuilding) {
-    for (const bType of BUILDING_REQUIRED_DOCUMENT_TYPES) {
-      if (!required.includes(bType)) required.push(bType)
+  if (resolvedBuildingCount > 0) {
+    for (let i = 1; i <= resolvedBuildingCount; i++) {
+      for (const bType of BUILDING_REQUIRED_DOCUMENT_TYPES) {
+        const slot = indexedDocumentType(bType, i)
+        if (!required.includes(slot)) required.push(slot)
+      }
     }
   }
 
@@ -415,9 +471,15 @@ export function applicableDocumentTypesFor(
   checklistVersion = 2,
   propertyKind?: string | null,
   hasPlantsTrees = false,
+  buildingCount = 1,
+  plantsTreesCount = 0,
 ): string[] {
   const isUntitled = (titleType || '').trim().toLowerCase() === 'untitled'
   const hasBuilding = (propertyKind || 'Land').trim().toLowerCase() === 'land with improvements'
+  const resolvedBuildingCount = hasBuilding ? Math.max(1, Math.min(50, Math.floor(buildingCount) || 1)) : 0
+  const resolvedPlantsCount = hasPlantsTrees
+    ? Math.max(1, Math.min(50, Math.floor(plantsTreesCount) || 1))
+    : Math.max(0, Math.min(50, Math.floor(plantsTreesCount) || 0))
 
   const slots: string[] = isUntitled
     ? [...UNTITLED_REQUIRED_DOCUMENT_TYPES, ...UNTITLED_CONDITIONAL_DOCUMENT_TYPES]
@@ -435,15 +497,21 @@ export function applicableDocumentTypesFor(
     slots.push('Exemption Document')
   }
 
-  if (hasBuilding) {
-    for (const bType of BUILDING_DOCUMENT_TYPES) {
-      if (!slots.includes(bType)) slots.push(bType)
+  if (resolvedBuildingCount > 0) {
+    for (let i = 1; i <= resolvedBuildingCount; i++) {
+      for (const bType of [...BUILDING_REQUIRED_DOCUMENT_TYPES, ...BUILDING_CONDITIONAL_DOCUMENT_TYPES]) {
+        const slot = indexedDocumentType(bType, i)
+        if (!slots.includes(slot)) slots.push(slot)
+      }
     }
   }
 
-  if (hasPlantsTrees) {
-    for (const pType of PLANTS_TREES_CONDITIONAL_DOCUMENT_TYPES) {
-      if (!slots.includes(pType)) slots.push(pType)
+  if (resolvedPlantsCount > 0) {
+    for (let i = 1; i <= resolvedPlantsCount; i++) {
+      for (const pType of PLANTS_TREES_CONDITIONAL_DOCUMENT_TYPES) {
+        const slot = indexedDocumentType(pType, i)
+        if (!slots.includes(slot)) slots.push(slot)
+      }
     }
   }
 
@@ -457,6 +525,8 @@ export function situationalDocumentTypesFor(
   checklistVersion = 2,
   propertyKind?: string | null,
   hasPlantsTrees = false,
+  buildingCount = 1,
+  plantsTreesCount = 0,
 ): string[] {
   const required = requiredDocumentTypesFor(
     titleType,
@@ -464,6 +534,7 @@ export function situationalDocumentTypesFor(
     isOwnerDeclarant,
     checklistVersion,
     propertyKind,
+    buildingCount,
   )
   const applicable = applicableDocumentTypesFor(
     titleType,
@@ -472,6 +543,8 @@ export function situationalDocumentTypesFor(
     checklistVersion,
     propertyKind,
     hasPlantsTrees,
+    buildingCount,
+    plantsTreesCount,
   )
   return applicable.filter((type) => !required.includes(type))
 }
@@ -497,8 +570,10 @@ export function getDocumentRequirementMeta(
     taxExempt?: boolean
     isOwnerDeclarant?: boolean
     checklistVersion?: number
+    buildingCount?: number
   } = {},
 ): DocumentRequirementMeta {
+  const baseKey = baseDocumentType(type)
   const titleType = (opts.titleType || '').trim()
   const isUntitled = titleType.toLowerCase() === 'untitled'
   const hasBuilding = (opts.propertyKind || 'Land').trim().toLowerCase() === 'land with improvements'
@@ -512,67 +587,68 @@ export function getDocumentRequirementMeta(
     isOwnerDeclarant,
     checklistVersion,
     opts.propertyKind ?? 'Land',
+    opts.buildingCount ?? 1,
   )
 
   if (required.includes(type)) {
     if (
       checklistVersion >= 2 &&
-      (ABSOLUTE_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(type)
+      (ABSOLUTE_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(baseKey)
     ) {
       return {
         mode: 'absolute',
-        badgeLabel: 'Absolute · Required',
-        shortLabel: 'Absolute',
+        badgeLabel: 'Required',
+        shortLabel: 'Required',
         triggerReason: 'Always required for every property registration.',
       }
     }
 
-    if (checklistVersion <= 1 && type === 'Government ID') {
+    if (checklistVersion <= 1 && baseKey === 'Government ID') {
       return {
         mode: 'absolute',
-        badgeLabel: 'Absolute · Required',
-        shortLabel: 'Absolute',
+        badgeLabel: 'Required',
+        shortLabel: 'Required',
         triggerReason: 'Required for legacy Checklist v1 registrations.',
       }
     }
 
-    let triggerReason = 'Conditionally required for this filing configuration.'
-    if (type === 'Title') {
+    let triggerReason = 'Required for this filing configuration.'
+    if (baseKey === 'Title') {
       triggerReason = `Required because Ownership Type is ${titleType.toUpperCase() || 'Titled'}.`
-    } else if (type === 'Affidavit') {
+    } else if (baseKey === 'Affidavit') {
       triggerReason = 'Required because Ownership Type is Untitled.'
-    } else if (type === 'Building Plans' || type === 'Construction Specifications') {
+    } else if (baseKey === 'Building Plans' || baseKey === 'Construction Specifications') {
       triggerReason = 'Required because Land with Improvements is declared.'
-    } else if (type === 'Authorization (SPA)') {
+    } else if (baseKey === 'Authorization (SPA)') {
       triggerReason = 'Required because filing is made by a Representative / Non-Individual Owner.'
-    } else if (type === 'Exemption Document') {
+    } else if (baseKey === 'Exemption Document') {
       triggerReason = 'Required because Tax Exemption (RA 7160 Sec. 234) is claimed.'
     }
 
     return {
       mode: 'conditional_required',
-      badgeLabel: 'Conditional · Required',
-      shortLabel: 'Conditional',
+      badgeLabel: 'Required',
+      shortLabel: 'Required',
       triggerReason,
     }
   }
 
   let optionalReason = 'Optional supporting document if applicable.'
-  if (type === 'Tax Declaration') {
+  if (baseKey === 'Tax Declaration') {
     optionalReason = 'Optional — attach if the parcel was previously declared.'
-  } else if (type === 'Deed of Sale') {
+  } else if (baseKey === 'Deed of Sale') {
     optionalReason = 'Optional — attach if ownership is based on a deed of sale or conveyance.'
-  } else if (type === 'Authorization (SPA)') {
+  } else if (baseKey === 'Authorization (SPA)') {
     optionalReason = 'Optional when the registered owner files personally.'
-  } else if (type === 'CENRO Certification' || type === 'Barangay Certification') {
+  } else if (baseKey === 'CENRO Certification' || baseKey === 'Barangay Certification') {
     optionalReason = isUntitled
       ? 'Optional supporting evidence for untitled parcel classification or possession.'
       : 'Optional supporting certification.'
-  } else if (type === 'Building Permit' || type === 'Certificate of Occupancy') {
+  } else if (baseKey === 'Building Permit' || baseKey === 'Certificate of Occupancy') {
     optionalReason = hasBuilding
       ? 'Optional building compliance reference if issued.'
       : 'Optional supporting document.'
-  } else if (type === 'Agricultural / Crop Certification') {
+  } else if (baseKey === 'Agricultural / Crop Certification') {
     optionalReason = 'Optional — attach MAO, PCA (coconut), or DENR plantation certification if applicable for declared plants/trees.'
   }
 

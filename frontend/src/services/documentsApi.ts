@@ -85,7 +85,25 @@ export async function verifyDocumentApi(
   return data
 }
 
-export async function fetchDocumentBlob(downloadUrl: string): Promise<string> {
+export async function verifyAllDocumentsApi(
+  applicationId: string,
+  reviewRemarks?: string,
+): Promise<{ verifiedCount: number; documents: PropertyDocument[] }> {
+  const { data } = await useApi().post<{ verifiedCount: number; documents: PropertyDocument[] }>(
+    `${endpoints.applications}/${applicationId}/documents/verify-all`,
+    {
+      reviewRemarks: reviewRemarks || undefined,
+    },
+  )
+  return data
+}
+
+export async function fetchDocumentRawBlob(downloadUrl: string): Promise<Blob> {
   const { data } = await useApi().get<Blob>(downloadUrl, { responseType: 'blob' })
+  return data
+}
+
+export async function fetchDocumentBlob(downloadUrl: string): Promise<string> {
+  const data = await fetchDocumentRawBlob(downloadUrl)
   return URL.createObjectURL(data)
 }

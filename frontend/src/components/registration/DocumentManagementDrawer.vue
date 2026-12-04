@@ -51,13 +51,13 @@
                       v-if="propertyKind === 'Land with Improvements'"
                       class="px-2 py-0.5 rounded bg-white/10 font-medium"
                     >
-                      With Building / Improvement
+                      {{ resolvedBuildingCount > 1 ? `${resolvedBuildingCount} Buildings / Improvements` : 'With Building / Improvement' }}
                     </span>
                     <span
-                      v-if="hasPlantsTrees"
+                      v-if="hasPlantsTrees || resolvedPlantsTreesCount > 0"
                       class="px-2 py-0.5 rounded bg-emerald-400/20 text-emerald-100 font-medium"
                     >
-                      With Plants / Trees
+                      {{ resolvedPlantsTreesCount > 1 ? `${resolvedPlantsTreesCount} Plants / Trees` : 'With Plants / Trees' }}
                     </span>
                     <span
                       v-if="!isOwnerDeclarant"
@@ -330,9 +330,9 @@
                 </div>
               </div>
 
-              <!-- Categorized Document Sections -->
+              <!-- Categorized Document Sections (grouped by base type — never duplicates cards) -->
               <template v-for="section in categorizedSections" :key="section.key">
-                <section v-if="section.docs.length > 0" class="space-y-2.5">
+                <section v-if="section.groups.length > 0" class="space-y-2.5">
                   <div class="flex items-center justify-between gap-2">
                     <div>
                       <h3 class="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-300">
@@ -343,274 +343,617 @@
                       </p>
                     </div>
                     <span class="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
-                      {{ section.docs.filter((d) => d.uploadStatus === 'Uploaded' || d.uploadStatus === 'Verified').length }}/{{ section.docs.length }}
+                      {{ section.uploadedCount }}/{{ section.totalCount }}
                     </span>
                   </div>
 
                   <div class="space-y-2.5">
                     <article
-                      v-for="doc in section.docs"
-                      :key="doc.type"
-                      :data-doc-type="doc.type"
+                      v-for="group in section.groups"
+                      :key="group.baseType"
+                      :data-doc-type="group.baseType"
                       class="rounded-xl border transition p-3.5 space-y-2.5 bg-white dark:bg-gray-800 shadow-sm"
                       :class="[
-                        dragOverType === doc.type
+                        dragOverType === group.baseType
                           ? 'border-primary-500 ring-2 ring-primary-200 dark:ring-primary-900/50 bg-primary-50/40 dark:bg-primary-950/30'
-                          : focusedDocType === doc.type
+                          : isGroupFocused(group.baseType)
                             ? 'border-primary-600 ring-2 ring-primary-200 dark:ring-primary-900/60'
-                            : doc.uploadStatus === 'Rejected'
+                            : group.overallStatus === 'Rejected'
                               ? 'border-red-300 dark:border-red-800 bg-red-50/20 dark:bg-red-950/10'
-                              : doc.uploadStatus === 'Verified'
+                              : group.overallStatus === 'Verified'
                                 ? 'border-emerald-200 dark:border-emerald-800/70'
                                 : 'border-gray-200 dark:border-gray-700',
                       ]"
-                      @dragover.prevent="dragOverType = doc.type"
+                      @dragover.prevent="dragOverType = group.baseType"
                       @dragleave="dragOverType = null"
-                      @drop.prevent="onCardDrop(doc.type, $event)"
+                      @drop.prevent="onGroupDrop(group, $event)"
                     >
-                      <!-- Card Top Row: Name + Requirement Pill + Status Badge -->
+                      <!-- Card Top Row: Base Name + Requirement Pill + Count Pill + Overall Status -->
                       <div class="flex items-start justify-between gap-2">
                         <div class="min-w-0 flex-1 space-y-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <h4 class="text-sm font-semibold text-gray-900 dark:text-white leading-snug">
-                              {{ getDisplayMeta(doc.type).displayName }}
+                              {{ getBaseDisplayMeta(group.baseType).displayName }}
                             </h4>
                             <span
-                              :title="requirementBadge(doc.type).triggerReason"
+                              :title="requirementBadge(group.docs[0].type).triggerReason"
                               :class="[
                                 'inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide',
-                                requirementBadge(doc.type).classes,
+                                requirementBadge(group.docs[0].type).classes,
                               ]"
                             >
-                              {{ requirementBadge(doc.type).label }}
+                              {{ requirementBadge(group.docs[0].type).label }}
                             </span>
                             <span
-                              v-if="doc.version && doc.version > 1"
-                              class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                              v-if="group.supportsMultipleFiles && group.itemLabelPrefix !== 'File' && group.docs.length > 1"
+                              class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold"
+                              :class="
+                                group.itemLabelPrefix === 'Plants/Trees'
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
+                                  : 'bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200'
+                              "
                             >
-                              v{{ doc.version }}
+                              {{ group.uploadedCount }}/{{ group.docs.length }} {{ group.itemLabelPrefix === 'Plants/Trees' ? 'plants/trees' : `${group.itemLabelPrefix.toLowerCase()}s` }}
                             </span>
                             <span
-                              v-if="doc.isCertifiedTrueCopy"
-                              class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                              v-else-if="group.supportsMultipleFiles && group.uploadedCount > 0"
+                              class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200"
                             >
-                              CTC
+                              {{ group.uploadedCount }} file{{ group.uploadedCount === 1 ? '' : 's' }}
                             </span>
+                            <template v-if="!group.supportsMultipleFiles">
+                              <span
+                                v-if="group.docs[0].version && group.docs[0].version > 1"
+                                class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                              >
+                                v{{ group.docs[0].version }}
+                              </span>
+                              <span
+                                v-if="group.docs[0].isCertifiedTrueCopy"
+                                class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                              >
+                                CTC
+                              </span>
+                            </template>
                           </div>
                           <p class="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
-                            {{ getDisplayMeta(doc.type).shortDescription }}
+                            {{ getBaseDisplayMeta(group.baseType).shortDescription }}
                           </p>
                         </div>
 
                         <StatusBadge
-                          :status="doc.uploadStatus"
-                          :label="formatDocumentStatusLabel(doc.uploadStatus, { applicationStatus })"
+                          :status="group.overallStatus"
+                          :label="groupStatusLabel(group)"
                         />
                       </div>
 
-                      <!-- Rejection / Returned Notice -->
-                      <div
-                        v-if="doc.uploadStatus === 'Rejected'"
-                        class="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-900 dark:text-red-200 space-y-0.5"
-                      >
-                        <p class="font-bold text-[11px] uppercase tracking-wide text-red-700 dark:text-red-300">
-                          Correction Required
-                        </p>
-                        <p>{{ doc.rejectionRemarks || 'Document was returned. Please upload a clear, valid replacement file.' }}</p>
-                      </div>
-
-                      <!-- Assessor Acceptance Note -->
-                      <div
-                        v-else-if="doc.uploadStatus === 'Verified' && doc.reviewRemarks"
-                        class="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200"
-                      >
-                        <span class="font-semibold">Assessor note:</span> {{ doc.reviewRemarks }}
-                      </div>
-
-                      <!-- Live Upload Progress Bar -->
-                      <div v-if="uploadingType === doc.type" class="space-y-1">
-                        <div class="flex items-center justify-between text-[11px] font-semibold text-primary-800 dark:text-primary-300">
-                          <span>{{ initializingDraft ? 'Initializing draft...' : 'Uploading file...' }}</span>
-                          <span>{{ uploadProgress }}%</span>
+                      <!-- ======================================================= -->
+                      <!-- MULTI-FILE CARD BODY (Buildings & Plants/Trees)         -->
+                      <!-- ======================================================= -->
+                      <template v-if="group.supportsMultipleFiles">
+                        <!-- Live upload progress when adding a brand new slot not yet listed -->
+                        <div
+                          v-if="uploadingType && baseDocumentType(uploadingType) === group.baseType && !visibleRowsForGroup(group).some((d) => d.type === uploadingType)"
+                          class="space-y-1"
+                        >
+                          <div class="flex items-center justify-between text-[11px] font-semibold text-primary-800 dark:text-primary-300">
+                            <span>{{ initializingDraft ? 'Initializing draft...' : `Uploading ${slotLabelFor(uploadingType, group.itemLabelPrefix)}...` }}</span>
+                            <span>{{ uploadProgress }}%</span>
+                          </div>
+                          <div class="w-full h-1.5 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                            <div
+                              class="h-full bg-primary-700 transition-all duration-150 rounded-full"
+                              :style="{ width: `${Math.max(10, uploadProgress)}%` }"
+                            />
+                          </div>
                         </div>
-                        <div class="w-full h-1.5 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+
+                        <!-- Sub-rows inside the single card -->
+                        <div v-if="visibleRowsForGroup(group).length > 0" class="space-y-2">
                           <div
-                            class="h-full bg-primary-700 transition-all duration-150 rounded-full"
-                            :style="{ width: `${Math.max(10, uploadProgress)}%` }"
-                          />
-                        </div>
-                      </div>
-
-                      <!-- Uploaded File Info Box -->
-                      <div
-                        v-else-if="doc.fileName"
-                        class="rounded-lg bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700 px-3 py-2 flex items-center justify-between gap-2"
-                      >
-                        <div class="min-w-0 flex items-center gap-2.5">
-                          <span
-                            class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide flex-shrink-0"
+                            v-for="doc in visibleRowsForGroup(group)"
+                            :key="doc.type"
+                            class="rounded-lg border p-2.5 space-y-2"
                             :class="
-                              formatFileTypeBadge(doc.fileName, doc.mimeType) === 'PDF'
-                                ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-                                : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                              doc.uploadStatus === 'Rejected'
+                                ? 'border-red-200 dark:border-red-800 bg-red-50/40 dark:bg-red-950/20'
+                                : doc.fileName
+                                  ? 'border-gray-200 dark:border-gray-700 bg-gray-50/80 dark:bg-gray-900/50'
+                                  : 'border-dashed border-gray-300 dark:border-gray-600 bg-gray-50/40 dark:bg-gray-900/30'
                             "
                           >
-                            {{ formatFileTypeBadge(doc.fileName, doc.mimeType) }}
-                          </span>
-                          <div class="min-w-0">
-                            <p
-                              class="text-xs font-semibold text-gray-900 dark:text-white truncate"
-                              :title="doc.fileName"
-                            >
-                              {{ doc.fileName }}
-                            </p>
-                            <p class="text-[11px] text-gray-500 dark:text-gray-400 truncate">
-                              <span>{{ formatFileSize(doc.fileSize) }}</span>
-                              <template v-if="doc.uploadedAt">
-                                <span> · Uploaded {{ formatShortUploadDate(doc.uploadedAt) }}</span>
-                              </template>
-                              <template v-if="doc.documentRefNo">
-                                <span> · Ref: {{ doc.documentRefNo }}</span>
-                              </template>
-                            </p>
-                            <p
-                              v-if="doc.storageFolder || (doc.originalFileName && doc.originalFileName !== doc.fileName)"
-                              class="text-[10px] text-gray-400 dark:text-gray-500 font-mono truncate mt-0.5"
-                              :title="[doc.storageFolder ? `Folder: ${doc.storageFolder}` : '', doc.originalFileName ? `Original: ${doc.originalFileName}` : ''].filter(Boolean).join(' · ')"
-                            >
-                              <span v-if="doc.storageFolder">{{ doc.storageFolder }}/</span>
-                              <span v-if="doc.originalFileName && doc.originalFileName !== doc.fileName">
-                                {{ doc.storageFolder ? ' · ' : '' }}Original: {{ doc.originalFileName }}
-                              </span>
-                            </p>
-                          </div>
-                        </div>
-
-                        <button
-                          v-if="isDocumentViewable(doc)"
-                          type="button"
-                          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary-800 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/40 transition flex-shrink-0"
-                          @click="openPreview(doc)"
-                        >
-                          <EyeIcon class="w-4 h-4" />
-                          <span>Preview</span>
-                        </button>
-                      </div>
-
-                      <!-- Card Actions Row -->
-                      <div class="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
-                        <div class="flex items-center gap-2 flex-wrap">
-                          <template v-if="!readonly && canModify(doc)">
-                            <label
-                              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition"
-                              :class="
-                                doc.uploadStatus === 'Rejected'
-                                  ? 'bg-red-600 hover:bg-red-700 text-white shadow-sm'
-                                  : doc.fileName
-                                    ? 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-600'
-                                    : 'bg-primary-800 hover:bg-primary-900 text-white shadow-sm'
-                              "
-                            >
-                              <ArrowPathIcon v-if="doc.fileName" class="w-3.5 h-3.5" />
-                              <ArrowUpTrayIcon v-else class="w-3.5 h-3.5" />
-                              <span>
-                                {{
-                                  doc.uploadStatus === 'Rejected'
-                                    ? 'Upload Replacement'
-                                    : doc.fileName
-                                      ? 'Replace'
-                                      : 'Upload File'
-                                }}
-                              </span>
-                              <input
-                                type="file"
-                                accept=".pdf,.jpg,.jpeg,.png,.webp"
-                                class="hidden"
-                                :disabled="busyType === doc.type"
-                                @change="onCardFileInput(doc.type, $event)"
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase"
+                                  :class="
+                                    group.itemLabelPrefix === 'Plants/Trees'
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
+                                      : group.itemLabelPrefix === 'Building'
+                                        ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200'
+                                        : 'bg-gray-200/80 text-gray-800 dark:bg-gray-700 dark:text-gray-200'
+                                  "
+                                >
+                                  {{ slotLabelFor(doc.type, group.itemLabelPrefix) }}
+                                </span>
+                                <span
+                                  v-if="doc.version && doc.version > 1"
+                                  class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
+                                >
+                                  v{{ doc.version }}
+                                </span>
+                                <span
+                                  v-if="doc.isCertifiedTrueCopy"
+                                  class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+                                >
+                                  CTC
+                                </span>
+                              </div>
+                              <StatusBadge
+                                :status="doc.uploadStatus"
+                                :label="formatDocumentStatusLabel(doc.uploadStatus, { applicationStatus })"
                               />
-                            </label>
+                            </div>
 
-                            <button
-                              v-if="doc.fileName"
-                              type="button"
-                              :disabled="busyType === doc.type"
-                              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 transition"
-                              @click="handleRemove(doc)"
+                            <!-- Rejection notice for this file -->
+                            <div
+                              v-if="doc.uploadStatus === 'Rejected'"
+                              class="p-2 rounded bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-[11px] text-red-900 dark:text-red-200"
                             >
-                              <TrashIcon class="w-3.5 h-3.5" />
-                              <span>Remove</span>
-                            </button>
-                          </template>
-                          <span
-                            v-else-if="doc.uploadStatus === 'Verified'"
-                            class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+                              <strong>Correction Required:</strong>
+                              {{ doc.rejectionRemarks || 'Please upload a clear, valid replacement file.' }}
+                            </div>
+
+                            <!-- Assessor note for this file -->
+                            <div
+                              v-else-if="doc.uploadStatus === 'Verified' && doc.reviewRemarks"
+                              class="p-2 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-900 dark:text-emerald-200"
+                            >
+                              <strong>Verification note:</strong> {{ doc.reviewRemarks }}
+                            </div>
+
+                            <!-- Upload progress for this row -->
+                            <div v-if="uploadingType === doc.type" class="space-y-1">
+                              <div class="flex items-center justify-between text-[11px] font-semibold text-primary-800 dark:text-primary-300">
+                                <span>{{ initializingDraft ? 'Initializing draft...' : 'Uploading file...' }}</span>
+                                <span>{{ uploadProgress }}%</span>
+                              </div>
+                              <div class="w-full h-1.5 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                                <div
+                                  class="h-full bg-primary-700 transition-all duration-150 rounded-full"
+                                  :style="{ width: `${Math.max(10, uploadProgress)}%` }"
+                                />
+                              </div>
+                            </div>
+
+                            <!-- Attached file info -->
+                            <div
+                              v-else-if="doc.fileName"
+                              class="flex items-center justify-between gap-2"
+                            >
+                              <div class="min-w-0 flex items-center gap-2">
+                                <span
+                                  class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase flex-shrink-0"
+                                  :class="
+                                    formatFileTypeBadge(doc.fileName, doc.mimeType) === 'PDF'
+                                      ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+                                      : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                                  "
+                                >
+                                  {{ formatFileTypeBadge(doc.fileName, doc.mimeType) }}
+                                </span>
+                                <div class="min-w-0">
+                                  <p class="text-xs font-semibold text-gray-900 dark:text-white truncate" :title="doc.fileName">
+                                    {{ doc.fileName }}
+                                  </p>
+                                  <p class="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                                    <span>{{ formatFileSize(doc.fileSize) }}</span>
+                                    <template v-if="doc.uploadedAt"> · {{ formatShortUploadDate(doc.uploadedAt) }}</template>
+                                    <template v-if="doc.documentRefNo"> · Ref: {{ doc.documentRefNo }}</template>
+                                  </p>
+                                </div>
+                              </div>
+                              <div class="flex items-center gap-1 flex-shrink-0">
+                                <button
+                                  v-if="allowOcr && !readonly && isDocumentViewable(doc) && isOcrScannableSlot(doc.type)"
+                                  type="button"
+                                  class="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 transition"
+                                  title="Scan this file with OCR"
+                                  @click="emit('scanDocument', doc)"
+                                >
+                                  <SparklesIcon class="w-3.5 h-3.5" />
+                                  <span>OCR</span>
+                                </button>
+                                <button
+                                  v-if="isDocumentViewable(doc)"
+                                  type="button"
+                                  class="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-primary-800 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/40 transition"
+                                  @click="openPreview(doc)"
+                                >
+                                  <EyeIcon class="w-3.5 h-3.5" />
+                                  <span>Preview</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            <!-- Row Actions -->
+                            <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                <template v-if="!readonly && canModify(doc)">
+                                  <label
+                                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition"
+                                    :class="
+                                      doc.uploadStatus === 'Rejected'
+                                        ? 'bg-red-600 hover:bg-red-700 text-white'
+                                        : doc.fileName
+                                          ? 'bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 text-gray-800 dark:text-gray-100 hover:bg-gray-100'
+                                          : 'bg-primary-800 hover:bg-primary-900 text-white'
+                                    "
+                                  >
+                                    <ArrowPathIcon v-if="doc.fileName" class="w-3 h-3" />
+                                    <ArrowUpTrayIcon v-else class="w-3 h-3" />
+                                    <span>
+                                      {{ doc.uploadStatus === 'Rejected' ? 'Replace Flagged' : doc.fileName ? 'Replace' : 'Upload File' }}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept=".pdf,.jpg,.jpeg,.png,.webp"
+                                      class="hidden"
+                                      :disabled="busyType === doc.type"
+                                      @change="onCardFileInput(doc.type, $event)"
+                                    />
+                                  </label>
+
+                                  <button
+                                    v-if="doc.fileName"
+                                    type="button"
+                                    :disabled="busyType === doc.type"
+                                    class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 transition"
+                                    @click="handleRemove(doc)"
+                                  >
+                                    <TrashIcon class="w-3 h-3" />
+                                    <span>Remove</span>
+                                  </button>
+                                </template>
+                                <span
+                                  v-else-if="doc.uploadStatus === 'Verified'"
+                                  class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+                                >
+                                  <CheckCircleIcon class="w-3.5 h-3.5" />
+                                  Verified (locked)
+                                </span>
+                              </div>
+
+                              <button
+                                v-if="!readonly && canModify(doc)"
+                                type="button"
+                                class="inline-flex items-center gap-1 text-[11px] font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white transition"
+                                @click="toggleMeta(doc.type)"
+                              >
+                                <span>{{ expandedMetaType === doc.type ? 'Hide Ref Info' : 'Ref Info' }}</span>
+                                <ChevronUpIcon v-if="expandedMetaType === doc.type" class="w-3 h-3" />
+                                <ChevronDownIcon v-else class="w-3 h-3" />
+                              </button>
+                            </div>
+
+                            <!-- Collapsible Ref Info for this sub-row -->
+                            <div
+                              v-if="!readonly && expandedMetaType === doc.type"
+                              class="pt-2 border-t border-gray-200 dark:border-gray-700 space-y-2"
+                            >
+                              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                  <label class="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                                    Document Ref / Registry No.
+                                  </label>
+                                  <input
+                                    v-model="metaFor(doc.type).documentRefNo"
+                                    type="text"
+                                    placeholder="e.g. Permit / Cert No."
+                                    class="w-full px-2.5 py-1.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                  />
+                                </div>
+                                <div>
+                                  <label class="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                                    Date Issued
+                                  </label>
+                                  <input
+                                    v-model="metaFor(doc.type).issuedDate"
+                                    type="date"
+                                    :max="todayIso"
+                                    class="w-full px-2.5 py-1.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                                  />
+                                </div>
+                              </div>
+                              <div class="flex items-center justify-between gap-2 flex-wrap">
+                                <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+                                  <input
+                                    v-model="metaFor(doc.type).isCertifiedTrueCopy"
+                                    type="checkbox"
+                                    class="w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                                  />
+                                  <span>Certified True Copy (CTC)</span>
+                                </label>
+                                <button
+                                  type="button"
+                                  :disabled="savingMetaType === doc.type"
+                                  class="px-3 py-1 text-xs font-semibold text-white bg-primary-800 hover:bg-primary-900 disabled:opacity-50 rounded-lg transition"
+                                  @click="handleSaveMeta(doc.type)"
+                                >
+                                  {{ savingMetaType === doc.type ? 'Saving...' : 'Save Ref Info' }}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <!-- Card Footer: Upload File (when empty) or + Add Additional File (inside the same card) -->
+                        <div v-if="!readonly" class="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                          <label
+                            v-if="visibleRowsForGroup(group).length === 0"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer bg-primary-800 hover:bg-primary-900 text-white shadow-sm transition"
                           >
-                            <CheckCircleIcon class="w-3.5 h-3.5" />
-                            Verified by Assessor (locked)
-                          </span>
-                        </div>
-
-                        <button
-                          v-if="!readonly && canModify(doc)"
-                          type="button"
-                          class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white transition"
-                          @click="toggleMeta(doc.type)"
-                        >
-                          <span>{{ expandedMetaType === doc.type ? 'Hide Ref Info' : 'Ref Info' }}</span>
-                          <ChevronUpIcon v-if="expandedMetaType === doc.type" class="w-3.5 h-3.5" />
-                          <ChevronDownIcon v-else class="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      <!-- Collapsible Reference Metadata Editor -->
-                      <div
-                        v-if="!readonly && expandedMetaType === doc.type"
-                        class="pt-2.5 mt-1 border-t border-gray-200 dark:border-gray-700 space-y-2.5"
-                      >
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <div>
-                            <label class="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                              Document Ref / Registry No.
-                            </label>
+                            <ArrowUpTrayIcon class="w-3.5 h-3.5" />
+                            <span>Upload File</span>
                             <input
-                              v-model="metaFor(doc.type).documentRefNo"
-                              type="text"
-                              placeholder="e.g. TCT-12345 / Cert No."
-                              class="w-full px-2.5 py-1.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                              type="file"
+                              multiple
+                              accept=".pdf,.jpg,.jpeg,.png,.webp"
+                              class="hidden"
+                              :disabled="busyType !== null"
+                              @change="onGroupFilesInput(group, group.nextUploadType, $event)"
                             />
-                          </div>
-                          <div>
-                            <label class="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
-                              Date Issued
-                            </label>
-                            <input
-                              v-model="metaFor(doc.type).issuedDate"
-                              type="date"
-                              :max="todayIso"
-                              class="w-full px-2.5 py-1.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                            />
-                          </div>
-                        </div>
-                        <div class="flex items-center justify-between gap-2 flex-wrap">
-                          <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
-                            <input
-                              v-model="metaFor(doc.type).isCertifiedTrueCopy"
-                              type="checkbox"
-                              class="w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                            />
-                            <span>Certified True Copy (CTC)</span>
                           </label>
-                          <button
-                            type="button"
-                            :disabled="savingMetaType === doc.type"
-                            class="px-3 py-1.5 text-xs font-semibold text-white bg-primary-800 hover:bg-primary-900 disabled:opacity-50 rounded-lg transition"
-                            @click="handleSaveMeta(doc.type)"
+
+                          <label
+                            v-else-if="group.uploadedCount > 0 || group.docs.some((d) => d.fileName)"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer border border-primary-300 dark:border-primary-700 text-primary-800 dark:text-primary-300 bg-primary-50/60 dark:bg-primary-950/30 hover:bg-primary-100/70 dark:hover:bg-primary-900/40 transition"
                           >
-                            {{ savingMetaType === doc.type ? 'Saving...' : 'Save Ref Info' }}
+                            <PlusIcon class="w-3.5 h-3.5" />
+                            <span>Add Additional File</span>
+                            <input
+                              type="file"
+                              multiple
+                              accept=".pdf,.jpg,.jpeg,.png,.webp"
+                              class="hidden"
+                              :disabled="busyType !== null"
+                              @change="onGroupFilesInput(group, group.addAnotherType, $event)"
+                            />
+                          </label>
+
+                          <button
+                            v-if="visibleRowsForGroup(group).length === 0"
+                            type="button"
+                            class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white transition"
+                            @click="toggleMeta(group.docs[0].type)"
+                          >
+                            <span>{{ expandedMetaType === group.docs[0].type ? 'Hide Ref Info' : 'Ref Info' }}</span>
+                            <ChevronUpIcon v-if="expandedMetaType === group.docs[0].type" class="w-3.5 h-3.5" />
+                            <ChevronDownIcon v-else class="w-3.5 h-3.5" />
                           </button>
                         </div>
-                      </div>
+                      </template>
+
+                      <!-- ======================================================= -->
+                      <!-- SINGLE-FILE CARD BODY (Land & Supporting Docs)          -->
+                      <!-- ======================================================= -->
+                      <template v-else>
+                        <!-- Rejection / Returned Notice -->
+                        <div
+                          v-if="group.docs[0].uploadStatus === 'Rejected'"
+                          class="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs text-red-900 dark:text-red-200 space-y-0.5"
+                        >
+                          <p class="font-bold text-[11px] uppercase tracking-wide text-red-700 dark:text-red-300">
+                            Correction Required
+                          </p>
+                          <p>{{ group.docs[0].rejectionRemarks || 'Document was returned. Please upload a clear, valid replacement file.' }}</p>
+                        </div>
+
+                        <!-- Assessor Acceptance Note -->
+                        <div
+                          v-else-if="group.docs[0].uploadStatus === 'Verified' && group.docs[0].reviewRemarks"
+                          class="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200"
+                        >
+                          <span class="font-semibold">Verification note:</span> {{ group.docs[0].reviewRemarks }}
+                        </div>
+
+                        <!-- Live Upload Progress Bar -->
+                        <div v-if="uploadingType === group.docs[0].type" class="space-y-1">
+                          <div class="flex items-center justify-between text-[11px] font-semibold text-primary-800 dark:text-primary-300">
+                            <span>{{ initializingDraft ? 'Initializing draft...' : 'Uploading file...' }}</span>
+                            <span>{{ uploadProgress }}%</span>
+                          </div>
+                          <div class="w-full h-1.5 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                            <div
+                              class="h-full bg-primary-700 transition-all duration-150 rounded-full"
+                              :style="{ width: `${Math.max(10, uploadProgress)}%` }"
+                            />
+                          </div>
+                        </div>
+
+                        <!-- Uploaded File Info Box -->
+                        <div
+                          v-else-if="group.docs[0].fileName"
+                          class="rounded-lg bg-gray-50 dark:bg-gray-900/60 border border-gray-200/80 dark:border-gray-700 px-3 py-2 flex items-center justify-between gap-2"
+                        >
+                          <div class="min-w-0 flex items-center gap-2.5">
+                            <span
+                              class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide flex-shrink-0"
+                              :class="
+                                formatFileTypeBadge(group.docs[0].fileName, group.docs[0].mimeType) === 'PDF'
+                                  ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+                                  : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                              "
+                            >
+                              {{ formatFileTypeBadge(group.docs[0].fileName, group.docs[0].mimeType) }}
+                            </span>
+                            <div class="min-w-0">
+                              <p
+                                class="text-xs font-semibold text-gray-900 dark:text-white truncate"
+                                :title="group.docs[0].fileName"
+                              >
+                                {{ group.docs[0].fileName }}
+                              </p>
+                              <p class="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                                <span>{{ formatFileSize(group.docs[0].fileSize) }}</span>
+                                <template v-if="group.docs[0].uploadedAt">
+                                  <span> · Uploaded {{ formatShortUploadDate(group.docs[0].uploadedAt) }}</span>
+                                </template>
+                                <template v-if="group.docs[0].documentRefNo">
+                                  <span> · Ref: {{ group.docs[0].documentRefNo }}</span>
+                                </template>
+                              </p>
+                              <p
+                                v-if="group.docs[0].storageFolder || (group.docs[0].originalFileName && group.docs[0].originalFileName !== group.docs[0].fileName)"
+                                class="text-[10px] text-gray-400 dark:text-gray-500 font-mono truncate mt-0.5"
+                                :title="[group.docs[0].storageFolder ? `Folder: ${group.docs[0].storageFolder}` : '', group.docs[0].originalFileName ? `Original: ${group.docs[0].originalFileName}` : ''].filter(Boolean).join(' · ')"
+                              >
+                                <span v-if="group.docs[0].storageFolder">{{ group.docs[0].storageFolder }}/</span>
+                                <span v-if="group.docs[0].originalFileName && group.docs[0].originalFileName !== group.docs[0].fileName">
+                                  {{ group.docs[0].storageFolder ? ' · ' : '' }}Original: {{ group.docs[0].originalFileName }}
+                                </span>
+                              </p>
+                            </div>
+                          </div>
+
+                          <div class="flex items-center gap-1 flex-shrink-0">
+                            <button
+                              v-if="allowOcr && !readonly && isDocumentViewable(group.docs[0]) && isOcrScannableSlot(group.docs[0].type)"
+                              type="button"
+                              class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition"
+                              title="Scan this file with OCR to extract form fields"
+                              @click="emit('scanDocument', group.docs[0])"
+                            >
+                              <SparklesIcon class="w-3.5 h-3.5" />
+                              <span>OCR</span>
+                            </button>
+                            <button
+                              v-if="isDocumentViewable(group.docs[0])"
+                              type="button"
+                              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-primary-800 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/40 transition"
+                              @click="openPreview(group.docs[0])"
+                            >
+                              <EyeIcon class="w-4 h-4" />
+                              <span>Preview</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <!-- Card Actions Row -->
+                        <div class="flex items-center justify-between gap-2 pt-0.5 flex-wrap">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <template v-if="!readonly && canModify(group.docs[0])">
+                              <label
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition"
+                                :class="
+                                  group.docs[0].uploadStatus === 'Rejected'
+                                    ? 'bg-red-600 hover:bg-red-700 text-white shadow-sm'
+                                    : group.docs[0].fileName
+                                      ? 'bg-gray-100 dark:bg-gray-700 text-gray-800 dark:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-600'
+                                      : 'bg-primary-800 hover:bg-primary-900 text-white shadow-sm'
+                                "
+                              >
+                                <ArrowPathIcon v-if="group.docs[0].fileName" class="w-3.5 h-3.5" />
+                                <ArrowUpTrayIcon v-else class="w-3.5 h-3.5" />
+                                <span>
+                                  {{
+                                    group.docs[0].uploadStatus === 'Rejected'
+                                      ? 'Upload Replacement'
+                                      : group.docs[0].fileName
+                                        ? 'Replace'
+                                        : 'Upload File'
+                                  }}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept=".pdf,.jpg,.jpeg,.png,.webp"
+                                  class="hidden"
+                                  :disabled="busyType === group.docs[0].type"
+                                  @change="onCardFileInput(group.docs[0].type, $event)"
+                                />
+                              </label>
+
+                              <button
+                                v-if="group.docs[0].fileName"
+                                type="button"
+                                :disabled="busyType === group.docs[0].type"
+                                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50 transition"
+                                @click="handleRemove(group.docs[0])"
+                              >
+                                <TrashIcon class="w-3.5 h-3.5" />
+                                <span>Remove</span>
+                              </button>
+                            </template>
+                            <span
+                              v-else-if="group.docs[0].uploadStatus === 'Verified'"
+                              class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+                            >
+                              <CheckCircleIcon class="w-3.5 h-3.5" />
+                              Verified (locked)
+                            </span>
+                          </div>
+
+                          <button
+                            v-if="!readonly && canModify(group.docs[0])"
+                            type="button"
+                            class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white transition"
+                            @click="toggleMeta(group.docs[0].type)"
+                          >
+                            <span>{{ expandedMetaType === group.docs[0].type ? 'Hide Ref Info' : 'Ref Info' }}</span>
+                            <ChevronUpIcon v-if="expandedMetaType === group.docs[0].type" class="w-3.5 h-3.5" />
+                            <ChevronDownIcon v-else class="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <!-- Collapsible Reference Metadata Editor -->
+                        <div
+                          v-if="!readonly && expandedMetaType === group.docs[0].type"
+                          class="pt-2.5 mt-1 border-t border-gray-200 dark:border-gray-700 space-y-2.5"
+                        >
+                          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                              <label class="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                                Document Ref / Registry No.
+                              </label>
+                              <input
+                                v-model="metaFor(group.docs[0].type).documentRefNo"
+                                type="text"
+                                placeholder="e.g. TCT-12345 / Cert No."
+                                class="w-full px-2.5 py-1.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                              />
+                            </div>
+                            <div>
+                              <label class="block text-[11px] font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                                Date Issued
+                              </label>
+                              <input
+                                v-model="metaFor(group.docs[0].type).issuedDate"
+                                type="date"
+                                :max="todayIso"
+                                class="w-full px-2.5 py-1.5 text-xs border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                              />
+                            </div>
+                          </div>
+                          <div class="flex items-center justify-between gap-2 flex-wrap">
+                            <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+                              <input
+                                v-model="metaFor(group.docs[0].type).isCertifiedTrueCopy"
+                                type="checkbox"
+                                class="w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                              />
+                              <span>Certified True Copy (CTC)</span>
+                            </label>
+                            <button
+                              type="button"
+                              :disabled="savingMetaType === group.docs[0].type"
+                              class="px-3 py-1.5 text-xs font-semibold text-white bg-primary-800 hover:bg-primary-900 disabled:opacity-50 rounded-lg transition"
+                              @click="handleSaveMeta(group.docs[0].type)"
+                            >
+                              {{ savingMetaType === group.docs[0].type ? 'Saving...' : 'Save Ref Info' }}
+                            </button>
+                          </div>
+                        </div>
+                      </template>
                     </article>
                   </div>
                 </section>
@@ -693,6 +1036,8 @@ import {
   EyeIcon,
   InformationCircleIcon,
   PaperClipIcon,
+  PlusIcon,
+  SparklesIcon,
   TrashIcon,
   XMarkIcon,
 } from '@heroicons/vue/24/outline'
@@ -701,10 +1046,13 @@ import {
   BUILDING_DOCUMENT_TYPES,
   PLANTS_TREES_CONDITIONAL_DOCUMENT_TYPES,
   applicableDocumentTypesFor,
+  baseDocumentType,
+  documentSlotIndex,
   formatDocumentStatusLabel,
   getDocumentDisplayMeta,
   getDocumentRequirementMeta,
   guessDocumentSlotFromFilename,
+  indexedDocumentType,
   todayIsoDate,
 } from '@/constants/documents'
 import {
@@ -713,10 +1061,13 @@ import {
   formatFileSize,
   formatFileTypeBadge,
   formatShortUploadDate,
+  groupDocumentsByBaseType,
   isDocumentViewable,
+  isRepeatableDocumentBaseType,
   removeDocumentFile,
   saveDocumentMetadata,
   validateDocumentFile,
+  type DocumentCardGroup,
 } from '@/utils/documents'
 import type { DocumentUploadMeta } from '@/services/documentsApi'
 import { parseApiError } from '@/services/apiError'
@@ -731,11 +1082,15 @@ interface Props {
   titleType?: string
   propertyKind?: string
   hasPlantsTrees?: boolean
+  buildingCount?: number
+  plantsTreesCount?: number
   taxExempt?: boolean
   isOwnerDeclarant?: boolean
   checklistVersion?: number
   requiredOverride?: string[]
   readonly?: boolean
+  allowOcr?: boolean
+  allowModifyVerified?: boolean
   initialFocusType?: string | null
   /** Optional async callback to initialize a server draft before uploading if applicationId is not yet set */
   onEnsureDraft?: () => Promise<string | null>
@@ -762,11 +1117,15 @@ const props = withDefaults(defineProps<Props>(), {
   titleType: 'TCT',
   propertyKind: 'Land',
   hasPlantsTrees: false,
+  buildingCount: 1,
+  plantsTreesCount: 0,
   taxExempt: false,
   isOwnerDeclarant: true,
   checklistVersion: 2,
   requiredOverride: undefined,
   readonly: false,
+  allowOcr: false,
+  allowModifyVerified: false,
   initialFocusType: null,
   onEnsureDraft: undefined,
   uploadHandler: undefined,
@@ -774,8 +1133,22 @@ const props = withDefaults(defineProps<Props>(), {
   removeHandler: undefined,
 })
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{
+  close: []
+  scanDocument: [doc: PropertyDocument]
+}>()
 const model = defineModel<PropertyDocument[]>({ required: true })
+
+const OCR_SCANNABLE_SLOTS = new Set([
+  'Title',
+  'Survey Plan',
+  'Tax Declaration',
+  'Deed of Sale',
+  'Affidavit',
+  'Building Plans',
+  'Construction Specifications',
+])
+const isOcrScannableSlot = (type: string) => OCR_SCANNABLE_SLOTS.has(baseDocumentType(type))
 
 type FilterKey = 'all' | 'required' | 'pending' | 'returned'
 
@@ -800,6 +1173,16 @@ const metaDrafts = reactive<Record<string, DocumentUploadMeta>>({})
 const todayIso = todayIsoDate()
 
 const isUntitled = computed(() => (props.titleType || '').trim().toLowerCase() === 'untitled')
+const resolvedBuildingCount = computed(() =>
+  (props.propertyKind || 'Land').trim().toLowerCase() === 'land with improvements'
+    ? Math.max(1, Math.min(50, Math.floor(props.buildingCount ?? 1) || 1))
+    : 0,
+)
+const resolvedPlantsTreesCount = computed(() => {
+  const explicit = Math.max(0, Math.min(50, Math.floor(props.plantsTreesCount ?? 0) || 0))
+  if (explicit > 0) return explicit
+  return props.hasPlantsTrees ? 1 : 0
+})
 
 const summary = computed(() =>
   computeDocumentSummary(model.value, {
@@ -808,7 +1191,9 @@ const summary = computed(() =>
     taxExempt: props.taxExempt,
     isOwnerDeclarant: props.isOwnerDeclarant,
     checklistVersion: props.checklistVersion,
-    hasPlantsTrees: props.hasPlantsTrees,
+    hasPlantsTrees: resolvedPlantsTreesCount.value > 0,
+    buildingCount: resolvedBuildingCount.value,
+    plantsTreesCount: resolvedPlantsTreesCount.value,
     requiredOverride: props.requiredOverride,
   }),
 )
@@ -822,19 +1207,13 @@ const requirementBadge = (type: string): { label: string; classes: string; trigg
     taxExempt: props.taxExempt,
     isOwnerDeclarant: props.isOwnerDeclarant,
     checklistVersion: props.checklistVersion,
+    buildingCount: resolvedBuildingCount.value,
   })
 
-  if (meta.mode === 'absolute') {
+  if (meta.mode === 'absolute' || meta.mode === 'conditional_required' || isRequired(type)) {
     return {
-      label: meta.badgeLabel,
+      label: 'Required',
       classes: 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200',
-      triggerReason: meta.triggerReason,
-    }
-  }
-  if (meta.mode === 'conditional_required' || isRequired(type)) {
-    return {
-      label: 'Conditional · Required',
-      classes: 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200',
       triggerReason: meta.triggerReason,
     }
   }
@@ -845,7 +1224,61 @@ const requirementBadge = (type: string): { label: string; classes: string; trigg
   }
 }
 
-const getDisplayMeta = (type: string) => getDocumentDisplayMeta(type, props.titleType)
+const getDisplayMeta = (type: string) =>
+  getDocumentDisplayMeta(type, props.titleType, {
+    buildingCount: resolvedBuildingCount.value,
+    plantsTreesCount: resolvedPlantsTreesCount.value,
+  })
+
+const getBaseDisplayMeta = (baseType: string) =>
+  getDocumentDisplayMeta(baseType, props.titleType, {
+    buildingCount: 1,
+    plantsTreesCount: 1,
+  })
+
+const slotLabelFor = (type: string, prefix: 'Building' | 'Plants/Trees' | 'File'): string => {
+  const idx = documentSlotIndex(type) ?? 1
+  return `${prefix} #${idx}`
+}
+
+const isGroupFocused = (baseType: string): boolean =>
+  !!focusedDocType.value && baseDocumentType(focusedDocType.value) === baseType
+
+const groupStatusLabel = (group: DocumentCardGroup): string => {
+  if (group.rejectedCount > 0) {
+    return formatDocumentStatusLabel('Rejected', { applicationStatus: props.applicationStatus })
+  }
+  if (group.supportsMultipleFiles && group.itemLabelPrefix !== 'File' && group.docs.length > 1) {
+    const targetTotal = group.requiredCount > 1 ? group.requiredCount : group.docs.length
+    if (group.verifiedCount >= targetTotal && group.verifiedCount === group.uploadedCount) {
+      return formatDocumentStatusLabel('Verified', { applicationStatus: props.applicationStatus })
+    }
+    if (group.uploadedCount > 0) {
+      return `${group.uploadedCount}/${targetTotal} Uploaded`
+    }
+    return formatDocumentStatusLabel('Pending', { applicationStatus: props.applicationStatus })
+  }
+  if (group.supportsMultipleFiles && group.uploadedCount > 1) {
+    if (group.verifiedCount === group.uploadedCount) {
+      return `${group.uploadedCount} Accepted`
+    }
+    return `${group.uploadedCount} Files Uploaded`
+  }
+  return formatDocumentStatusLabel(group.overallStatus, { applicationStatus: props.applicationStatus })
+}
+
+const visibleRowsForGroup = (group: DocumentCardGroup): PropertyDocument[] => {
+  if (group.docs.length > 1) {
+    return group.docs
+  }
+  return group.docs.filter(
+    (d) =>
+      !!d.fileName ||
+      d.uploadStatus !== 'Pending' ||
+      uploadingType.value === d.type ||
+      expandedMetaType.value === d.type,
+  )
+}
 
 const filterTabs = computed(() => {
   const tabs: { key: FilterKey; label: string; count: number }[] = [
@@ -860,7 +1293,7 @@ const filterTabs = computed(() => {
 })
 
 const matchesFilter = (doc: PropertyDocument): boolean => {
-  if (activeFilter.value === 'required') return isRequired(doc.type)
+  if (activeFilter.value === 'required') return isRequired(doc.type) || isRequired(baseDocumentType(doc.type))
   if (activeFilter.value === 'pending') return doc.uploadStatus === 'Pending'
   if (activeFilter.value === 'returned') return doc.uploadStatus === 'Rejected'
   return true
@@ -875,50 +1308,83 @@ const categorizedSections = computed(() => {
       props.isOwnerDeclarant,
       props.checklistVersion,
       props.propertyKind,
-      props.hasPlantsTrees,
+      resolvedPlantsTreesCount.value > 0,
+      resolvedBuildingCount.value,
+      resolvedPlantsTreesCount.value,
     ),
   )
+  const applicableBaseSet = new Set(Array.from(applicableSet).map(baseDocumentType))
   const buildingSet = new Set<string>(BUILDING_DOCUMENT_TYPES)
   const plantsSet = new Set<string>(PLANTS_TREES_CONDITIONAL_DOCUMENT_TYPES)
-  const hasBuilding = (props.propertyKind || 'Land').trim().toLowerCase() === 'land with improvements'
+  const hasBuilding = resolvedBuildingCount.value > 0
+  const hasPlants = resolvedPlantsTreesCount.value > 0
 
   const landDocs = filtered.filter(
-    (d) => applicableSet.has(d.type) && !buildingSet.has(d.type) && !plantsSet.has(d.type),
+    (d) =>
+      applicableBaseSet.has(baseDocumentType(d.type)) &&
+      !buildingSet.has(baseDocumentType(d.type)) &&
+      !plantsSet.has(baseDocumentType(d.type)),
   )
   const buildingDocs = hasBuilding
-    ? filtered.filter((d) => buildingSet.has(d.type))
+    ? filtered.filter((d) => buildingSet.has(baseDocumentType(d.type)))
     : []
-  const plantDocs = props.hasPlantsTrees
-    ? filtered.filter((d) => plantsSet.has(d.type))
+  const plantDocs = hasPlants
+    ? filtered.filter((d) => plantsSet.has(baseDocumentType(d.type)))
     : []
-  const legacyAttachedDocs = filtered.filter((d) => !applicableSet.has(d.type))
+  const legacyAttachedDocs = filtered.filter((d) => !applicableBaseSet.has(baseDocumentType(d.type)))
 
-  const sections: { key: string; title: string; subtitle: string; docs: PropertyDocument[] }[] = [
+  const landGroups = groupDocumentsByBaseType(landDocs, summary.value.requiredTypes)
+
+  const sections: {
+    key: string
+    title: string
+    subtitle: string
+    groups: DocumentCardGroup[]
+    uploadedCount: number
+    totalCount: number
+  }[] = [
     {
       key: 'land',
       title: isUntitled.value
         ? 'Untitled Property (without TCT/OCT)'
         : `Titled Property (with ${props.titleType || 'TCT/OCT'})`,
       subtitle: 'Required and conditional documents for this land declaration.',
-      docs: landDocs,
+      groups: landGroups,
+      uploadedCount: landGroups.filter((g) => g.uploadedCount > 0).length,
+      totalCount: landGroups.length,
     },
   ]
 
   if (hasBuilding) {
+    const bGroups = groupDocumentsByBaseType(buildingDocs, summary.value.requiredTypes)
     sections.push({
       key: 'building',
-      title: 'Building / Improvement Declaration',
-      subtitle: 'Additional documents for declared buildings or improvements.',
-      docs: buildingDocs,
+      title:
+        resolvedBuildingCount.value > 1
+          ? `Building / Improvement Declaration (${resolvedBuildingCount.value} Buildings)`
+          : 'Building / Improvement Declaration',
+      subtitle:
+        resolvedBuildingCount.value > 1
+          ? `Attach building documents inside each card for all ${resolvedBuildingCount.value} declared buildings.`
+          : 'Additional documents for declared buildings or improvements.',
+      groups: bGroups,
+      uploadedCount: buildingDocs.filter((d) => d.uploadStatus === 'Uploaded' || d.uploadStatus === 'Verified').length,
+      totalCount: buildingDocs.length,
     })
   }
 
-  if (props.hasPlantsTrees) {
+  if (hasPlants) {
+    const pGroups = groupDocumentsByBaseType(plantDocs, summary.value.requiredTypes)
     sections.push({
       key: 'plants',
-      title: 'Plants / Trees Declaration (Optional)',
-      subtitle: 'Conditional certification for declared perennial crops or trees (site photos can also be uploaded under Improvements & Crops).',
-      docs: plantDocs,
+      title:
+        resolvedPlantsTreesCount.value > 1
+          ? `Plants / Trees Declaration (${resolvedPlantsTreesCount.value} Groups · Optional)`
+          : 'Plants / Trees Declaration (Optional)',
+      subtitle: 'Optional certification for declared perennial crops or trees — add one or more files inside the card.',
+      groups: pGroups,
+      uploadedCount: plantDocs.filter((d) => d.uploadStatus === 'Uploaded' || d.uploadStatus === 'Verified').length,
+      totalCount: plantDocs.length,
     })
   }
 
@@ -927,7 +1393,9 @@ const categorizedSections = computed(() => {
       key: 'legacy',
       title: 'Previously Attached Documents',
       subtitle: 'Files already attached to this record from prior configurations.',
-      docs: legacyAttachedDocs,
+      groups: groupDocumentsByBaseType(legacyAttachedDocs, summary.value.requiredTypes),
+      uploadedCount: legacyAttachedDocs.filter((d) => d.uploadStatus === 'Uploaded' || d.uploadStatus === 'Verified').length,
+      totalCount: legacyAttachedDocs.length,
     })
   }
 
@@ -935,11 +1403,14 @@ const categorizedSections = computed(() => {
 })
 
 const totalFilteredCount = computed(() =>
-  categorizedSections.value.reduce((acc, s) => acc + s.docs.length, 0),
+  categorizedSections.value.reduce((acc, s) => acc + s.groups.length, 0),
 )
 
 const canModify = (doc: PropertyDocument) =>
-  doc.uploadStatus === 'Pending' || doc.uploadStatus === 'Uploaded' || doc.uploadStatus === 'Rejected'
+  doc.uploadStatus === 'Pending' ||
+  doc.uploadStatus === 'Uploaded' ||
+  doc.uploadStatus === 'Rejected' ||
+  (props.allowModifyVerified && doc.uploadStatus === 'Verified')
 
 const modifiableSlots = computed(() => summary.value.visibleDocs.filter((d) => canModify(d)))
 
@@ -991,11 +1462,13 @@ const handleSaveMeta = async (type: string) => {
       ? await props.metaHandler(appId, type, metaFor(type))
       : await saveDocumentMetadata(appId, type, metaFor(type))
     const index = model.value.findIndex((d) => d.type === type)
+    const copy = [...model.value]
     if (index >= 0) {
-      const copy = [...model.value]
       copy[index] = { ...copy[index], ...updatedDoc }
-      model.value = copy
+    } else {
+      copy.push({ ...updatedDoc })
     }
+    model.value = copy
     statusNotice.value = `Reference info saved for ${getDisplayMeta(type).displayName}.`
   } catch (e: unknown) {
     uploadError.value = parseApiError(e).message || 'Unable to save reference metadata.'
@@ -1013,8 +1486,11 @@ const assignFile = async (type: string, file: File) => {
     return
   }
 
-  const index = model.value.findIndex((d) => d.type === type)
-  if (index === -1) {
+  const isKnownSlot =
+    model.value.some((d) => d.type === type) ||
+    summary.value.visibleDocs.some((d) => d.type === type) ||
+    isRepeatableDocumentBaseType(baseDocumentType(type))
+  if (!isKnownSlot) {
     uploadError.value = `Unknown document category: ${type}`
     return
   }
@@ -1031,11 +1507,10 @@ const assignFile = async (type: string, file: File) => {
     }
 
     const currentIndex = model.value.findIndex((d) => d.type === type)
-    const targetDoc = currentIndex >= 0 ? model.value[currentIndex] : undefined
-    if (!targetDoc) {
-      uploadError.value = `Unknown document category: ${type}`
-      return
-    }
+    const targetDoc: PropertyDocument =
+      currentIndex >= 0
+        ? model.value[currentIndex]
+        : { type, uploadStatus: 'Pending' }
 
     const uploaded = props.uploadHandler
       ? await props.uploadHandler(
@@ -1057,7 +1532,11 @@ const assignFile = async (type: string, file: File) => {
           },
         )
     const updated = [...model.value]
-    updated[currentIndex] = uploaded
+    if (currentIndex >= 0) {
+      updated[currentIndex] = uploaded
+    } else {
+      updated.push(uploaded)
+    }
     model.value = updated
     if (uploaded.duplicateWarning) {
       uploadError.value = uploaded.duplicateWarning
@@ -1095,6 +1574,33 @@ const handleRemove = async (doc: PropertyDocument) => {
   }
 }
 
+const nextAvailableSlotType = (baseType: string): string => {
+  const occupiedIndices = new Set<number>()
+  for (const d of model.value) {
+    if (baseDocumentType(d.type) === baseType && (d.fileName || d.uploadStatus !== 'Pending')) {
+      occupiedIndices.add(documentSlotIndex(d.type) ?? 1)
+    }
+  }
+  let idx = 1
+  while (occupiedIndices.has(idx) && idx < 50) {
+    idx++
+  }
+  return indexedDocumentType(baseType, idx)
+}
+
+const assignFilesToGroup = async (baseType: string, files: File[], initialTargetType?: string) => {
+  for (let i = 0; i < files.length; i++) {
+    const targetType = i === 0 && initialTargetType ? initialTargetType : nextAvailableSlotType(baseType)
+    const existing = model.value.find((d) => d.type === targetType)
+    if (existing && !canModify(existing)) {
+      const fallbackType = nextAvailableSlotType(baseType)
+      await assignFile(fallbackType, files[i])
+      continue
+    }
+    await assignFile(targetType, files[i])
+  }
+}
+
 const onCardFileInput = (type: string, event: Event) => {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -1102,14 +1608,22 @@ const onCardFileInput = (type: string, event: Event) => {
   input.value = ''
 }
 
-const onCardDrop = (type: string, event: DragEvent) => {
+const onGroupFilesInput = (group: DocumentCardGroup, initialTargetType: string, event: Event) => {
+  const input = event.target as HTMLInputElement
+  const files = input.files ? Array.from(input.files) : []
+  if (files.length > 0) {
+    void assignFilesToGroup(group.baseType, files, initialTargetType)
+  }
+  input.value = ''
+}
+
+const onGroupDrop = (group: DocumentCardGroup, event: DragEvent) => {
   dragOverType.value = null
   isBulkDragging.value = false
   if (props.readonly) return
-  const doc = model.value.find((d) => d.type === type)
-  if (!doc || !canModify(doc)) return
-  const file = event.dataTransfer?.files?.[0]
-  if (file) void assignFile(type, file)
+  const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : []
+  if (files.length === 0) return
+  void assignFilesToGroup(group.baseType, files, group.nextUploadType)
 }
 
 const queueBulkFiles = (fileList: FileList | null) => {
@@ -1189,7 +1703,8 @@ watch(
       activeFilter.value = 'all'
       focusedDocType.value = focusType
       await nextTick()
-      const el = scrollBodyRef.value?.querySelector(`[data-doc-type="${CSS.escape(focusType)}"]`)
+      const targetBase = baseDocumentType(focusType)
+      const el = scrollBodyRef.value?.querySelector(`[data-doc-type="${CSS.escape(targetBase)}"]`)
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       setTimeout(() => {
         if (focusedDocType.value === focusType) focusedDocType.value = null

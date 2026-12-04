@@ -311,6 +311,7 @@ class DocumentStorageConventionsTest extends TestCase
                 'contact' => '09173334444',
             ],
             'property' => [
+                'pin' => '026-20-0002-001-77',
                 'titleType' => 'TCT',
                 'titleNumber' => 'TCT-080-2026999001',
                 'propertyKind' => 'Land',
@@ -331,13 +332,14 @@ class DocumentStorageConventionsTest extends TestCase
 
         $appId = $draftRes->json('id');
 
-        // Upload all required docs + 1 optional conditional doc (Deed of Sale)
+        // Upload all required docs + 1 optional conditional doc (Deed of Sale) & sync draft appraisal
         foreach (['Title', 'Survey Plan', 'Deed of Sale'] as $docType) {
             $this->post("/api/applications/{$appId}/documents", [
                 'type' => $docType,
                 'file' => UploadedFile::fake()->create('doc.pdf', 100, 'application/pdf'),
             ])->assertCreated();
         }
+        $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
 
         $this->postJson("/api/applications/{$appId}/submit")
             ->assertOk()

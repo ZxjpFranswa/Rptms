@@ -59,14 +59,14 @@
       <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 space-y-3">
         <h2 class="text-base font-bold text-gray-900 dark:text-white">Assessor Workspace</h2>
         <p class="text-xs text-gray-500 dark:text-gray-400">
-          Review pending submissions or look up past Active, Returned, and Rejected registrations.
+          Review Clerk-verified registration &amp; appraisal packets and issue official Tax Declarations in one step.
         </p>
         <div class="space-y-2 pt-1">
           <router-link
             to="/assessor/applications"
             class="flex items-center justify-between p-3 rounded-xl bg-primary-700 hover:bg-primary-800 text-white text-sm font-semibold transition"
           >
-            <span>Open Pending Review Queue ({{ summary.underReview }})</span>
+            <span>Open Unified Review Queue ({{ summary.underReview }})</span>
             <span aria-hidden="true">→</span>
           </router-link>
           <router-link

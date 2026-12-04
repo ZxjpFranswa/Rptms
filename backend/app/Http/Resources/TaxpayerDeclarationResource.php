@@ -17,6 +17,7 @@ class TaxpayerDeclarationResource extends JsonResource
         $property = $this->relationLoaded('propertyDetail') ? $this->propertyDetail : null;
         $location = $this->relationLoaded('location') ? $this->location : null;
         $technical = $this->relationLoaded('technicalData') ? $this->technicalData : null;
+        $assessment = $this->relationLoaded('assessment') ? $this->assessment : null;
 
         $docsRelation = $this->relationLoaded('currentDocuments')
             ? $this->currentDocuments
@@ -87,6 +88,7 @@ class TaxpayerDeclarationResource extends JsonResource
                 $isOwnerDeclarant,
                 $checklistVersion,
                 $propertyKind,
+                $technical?->effectiveBuildingCount($propertyKind) ?? 1,
             ),
             'situationalDocuments' => DocumentTypes::situationalFor(
                 $titleType,
@@ -94,7 +96,9 @@ class TaxpayerDeclarationResource extends JsonResource
                 $isOwnerDeclarant,
                 $checklistVersion,
                 $propertyKind,
-                is_array($technical?->plants_trees) && count($technical->plants_trees) > 0,
+                ($technical?->effectivePlantsTreesCount() ?? 0) > 0,
+                $technical?->effectiveBuildingCount($propertyKind) ?? 1,
+                $technical?->effectivePlantsTreesCount() ?? 0,
             ),
             'propertyRecord' => $propertyMaster ? [
                 'id' => $propertyMaster->id,
@@ -105,6 +109,18 @@ class TaxpayerDeclarationResource extends JsonResource
                     : $propertyMaster->record_status,
                 'taxabilityStatus' => $propertyMaster->taxability_status ?? 'Taxable',
                 'activatedAt' => $propertyMaster->activated_at?->toIso8601String(),
+            ] : null,
+            'assessmentSummary' => ($assessment && $assessment->status === 'Authorized') ? [
+                'id' => $assessment->id,
+                'status' => $assessment->status,
+                'taxabilityStatus' => $assessment->taxability_status,
+                'totalMarketValue' => (float) $assessment->total_market_value,
+                'totalAssessedValue' => (float) $assessment->total_assessed_value,
+                'effectiveYear' => $assessment->effective_year,
+                'effectiveQuarter' => $assessment->effective_quarter,
+                'tdNumber' => $assessment->relationLoaded('taxDeclaration')
+                    ? $assessment->taxDeclaration?->td_number
+                    : null,
             ] : null,
             'taxpayer' => $taxpayer ? [
                 'id' => $taxpayer->id,
@@ -156,7 +172,10 @@ class TaxpayerDeclarationResource extends JsonResource
                 'floors' => $technical->floors !== null ? (string) $technical->floors : '',
                 'buildingArea' => $technical->building_area !== null ? (string) $technical->building_area : '',
                 'yearBuilt' => $technical->year_built !== null ? (string) $technical->year_built : '',
+                'buildings' => $technical->resolvedBuildings(),
+                'declaredBuildingCount' => $technical->effectiveBuildingCount($propertyKind),
                 'plantsTrees' => $technical->plants_trees ?? [],
+                'declaredPlantsTreesCount' => $technical->effectivePlantsTreesCount(),
             ] : null,
             'documents' => $docsRelation->map(fn (ApplicationDocument $doc) => self::formatDocument($doc))->values()->all(),
             'statusHistory' => $historyRelation->map(fn ($h) => [

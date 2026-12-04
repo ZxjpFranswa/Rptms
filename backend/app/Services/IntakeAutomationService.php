@@ -74,9 +74,10 @@ class IntakeAutomationService
             ];
         }
 
-        // 2. Document Completeness (Required + Zero Rejected)
+        // 2. Document Completeness & Clerk Verification (Required + Zero Rejected + Clerk-Verified)
         $missingRequired = $this->documents->missingRequired($application);
         $rejectedDocs = $this->documents->rejectedDocuments($application);
+        $unverifiedRequired = $this->documents->unverifiedRequired($application);
 
         if (count($missingRequired) > 0 || count($rejectedDocs) > 0) {
             $hasFail = true;
@@ -93,13 +94,21 @@ class IntakeAutomationService
                 'label' => 'Document Checklist Completeness',
                 'detail' => implode(' · ', $parts),
             ];
+        } elseif (count($unverifiedRequired) > 0) {
+            $hasWarn = true;
+            $checks[] = [
+                'key' => 'required_documents',
+                'status' => 'warn',
+                'label' => 'Document Verification Pending',
+                'detail' => 'Uploaded online — awaiting Clerk verification: '.implode(', ', $unverifiedRequired).'.',
+            ];
         } else {
             $requiredCount = count($this->documents->requiredTypesFor($application));
             $checks[] = [
                 'key' => 'required_documents',
                 'status' => 'pass',
-                'label' => 'Document Checklist Completeness',
-                'detail' => "All {$requiredCount} required document(s) uploaded with zero flagged items.",
+                'label' => 'Document Checklist & Verification',
+                'detail' => "All {$requiredCount} required document(s) uploaded and Clerk-verified with zero flagged items.",
             ];
         }
 
@@ -160,7 +169,7 @@ class IntakeAutomationService
             ];
         }
 
-        // 4. Property, Location, Boundary & Owner Profile Completeness
+        // 4. Property, Location, Boundary, PIN & Owner Profile Completeness
         $missingFields = [];
         if (! $application->taxpayer) {
             $missingFields[] = 'Owner profile';
@@ -181,21 +190,47 @@ class IntakeAutomationService
         if ((int) ($application->checklist_version ?? 2) >= 2 && $boundariesMissing) {
             $missingFields[] = 'Adjoining boundaries';
         }
+        if (! $prop || trim((string) $prop->pin) === '') {
+            $missingFields[] = 'Assigned BLGF PIN';
+        }
+        $assessment = $application->relationLoaded('assessment')
+            ? $application->assessment
+            : $application->assessment()->with('items')->first();
+        if ($assessment && ! $assessment->relationLoaded('items')) {
+            $assessment->load('items');
+        }
+        $hasDraftAssessment = $assessment !== null && $assessment->items->isNotEmpty();
+        if (! $hasDraftAssessment) {
+            $missingFields[] = 'Appraisal & valuation draft';
+        }
+
+        $isOnlineTaxpayerIntake = ($application->submission_channel === 'taxpayer_portal')
+            && ($application->status?->value === 'Pending_Intake');
 
         if (count($missingFields) > 0) {
-            $hasFail = true;
-            $checks[] = [
-                'key' => 'data_completeness',
-                'status' => 'fail',
-                'label' => 'Property & Owner Completeness',
-                'detail' => 'Incomplete registration fields: '.implode(', ', $missingFields).'.',
-            ];
+            if ($isOnlineTaxpayerIntake) {
+                $hasWarn = true;
+                $checks[] = [
+                    'key' => 'data_completeness',
+                    'status' => 'warn',
+                    'label' => 'Clerk Encoding, PIN & Appraisal Pending',
+                    'detail' => 'Taxpayer submitted supporting documents online. Clerk needs to encode: '.implode(', ', $missingFields).'.',
+                ];
+            } else {
+                $hasFail = true;
+                $checks[] = [
+                    'key' => 'data_completeness',
+                    'status' => 'fail',
+                    'label' => 'Property, PIN & Appraisal Completeness',
+                    'detail' => 'Incomplete registration / appraisal items: '.implode(', ', $missingFields).'.',
+                ];
+            }
         } else {
             $checks[] = [
                 'key' => 'data_completeness',
                 'status' => 'pass',
-                'label' => 'Property & Owner Completeness',
-                'detail' => 'Owner, property identifiers, Magarao location, and all four adjoining boundaries are complete.',
+                'label' => 'Property, PIN & Appraisal Completeness',
+                'detail' => 'Owner, property identifiers, assigned PIN, Magarao location, boundaries, and appraisal draft are complete.',
             ];
         }
 
@@ -206,7 +241,7 @@ class IntakeAutomationService
                 'key' => 'exemption_claim',
                 'status' => 'warn',
                 'label' => 'Tax Exemption Claim (RA 7160 Sec. 234)',
-                'detail' => 'Tax exemption is claimed — Clerk/Assessor verification of statutory proof is recommended before forwarding.',
+                'detail' => 'Tax exemption is claimed — Clerk/Assessor verification of statutory proof is required before approval.',
             ];
         } else {
             $checks[] = [
@@ -224,13 +259,14 @@ class IntakeAutomationService
 
         $verdict = $hasFail ? 'blocked' : ($hasWarn ? 'needs_review' : 'ready');
         $autoPriorCheckPassed = ! $hasBlockingDup && ! $hasWarningDup;
-        $canFastTrack = ! $hasFail;
-        $canAutoForward = $verdict === 'ready' && ! (bool) $application->tax_exempt;
+        $canFastTrack = ! $hasFail && count($missingFields) === 0 && count($unverifiedRequired) === 0;
+        $canAutoForward = false;
 
-        $summary = match ($verdict) {
-            'ready' => 'All automated pre-intake checks passed. Ready for 1-click Fast-Track to Municipal Assessor.',
-            'needs_review' => 'No blocking errors, but automated screening flagged warning(s) for quick Clerk attention.',
-            default => 'Blocking issue(s) detected. Resolve missing/flagged documents or duplicate conflicts before forwarding.',
+        $summary = match (true) {
+            $hasFail => 'Blocking issue(s) detected. Resolve missing/flagged documents or duplicate conflicts before proceeding.',
+            $isOnlineTaxpayerIntake && count($missingFields) > 0 => 'Online supporting documents received. Open the Clerk Registration & Appraisal Wizard to verify documents, encode property details, assign a BLGF PIN, and compute the appraisal.',
+            $verdict === 'ready' => 'All intake, document, PIN, and appraisal checks passed. Ready to submit unified packet to Municipal Assessor.',
+            default => 'No blocking errors, but screening flagged item(s) for Clerk review before submitting to the Municipal Assessor.',
         };
 
         return [
