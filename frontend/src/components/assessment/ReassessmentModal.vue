@@ -259,7 +259,99 @@
         No reassessments have been recorded for this property yet.
       </div>
 
+      <div v-else class="space-y-3">
+        <div
+          v-for="r in reassessments"
+          :key="r.id"
+          class="p-4 rounded-xl border border-gray-200 bg-white shadow-sm space-y-3"
+        >
+          <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span
+                  :class="[
+                    'px-2 py-0.5 rounded-full text-[11px] font-bold',
+                    r.reassessment_type === 'Increase'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-red-100 text-red-800',
+                  ]"
+                >
+                  {{ r.reassessment_type === 'Increase' ? '↑ Increase' : '↓ Decrease' }}
+                  ({{ Number(r.adjustment_pct) >= 0 ? '+' : '' }}{{ Number(r.adjustment_pct).toFixed(1) }}%)
+                </span>
+                <span
+                  :class="[
+                    'px-2 py-0.5 rounded-full text-[11px] font-semibold',
+                    r.status === 'Approved'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : r.status === 'Rejected'
+                        ? 'bg-red-50 text-red-700 border border-red-200'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200',
+                  ]"
+                >
+                  {{ r.status }}
+                </span>
+                <span
+                  v-if="r.declaration_change?.status && r.declaration_change.status !== r.status"
+                  class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200"
+                >
+                  {{ r.declaration_change.status }}
+                </span>
+                <span class="text-xs text-gray-500">
+                  Effective Q{{ r.effective_quarter }} {{ r.effective_year }}
+                </span>
+              </div>
+              <p class="text-sm font-semibold text-gray-900">{{ r.reason }}</p>
+              <p v-if="r.remarks" class="text-xs text-gray-600">{{ r.remarks }}</p>
+            </div>
 
+            <div
+              v-if="role === 'assessor' && r.status === 'Pending'"
+              class="flex items-center gap-2 flex-shrink-0"
+            >
+              <button
+                type="button"
+                :disabled="isSelfCreated(r)"
+                :title="isSelfCreated(r) ? 'You cannot approve a reassessment you created' : 'Approve reassessment'"
+                class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition"
+                @click="approve(r)"
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                class="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-semibold transition"
+                @click="reject(r)"
+              >
+                Reject
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-100 text-xs">
+            <div class="bg-gray-50 rounded-lg p-2.5">
+              <p class="text-[11px] text-gray-500">Market Value</p>
+              <p class="font-semibold text-gray-900 mt-0.5">
+                {{ peso(r.previous_market_value) }} → <span class="text-amber-700">{{ peso(r.new_market_value) }}</span>
+              </p>
+            </div>
+            <div class="bg-gray-50 rounded-lg p-2.5">
+              <p class="text-[11px] text-gray-500">Assessed Value</p>
+              <p class="font-semibold text-gray-900 mt-0.5">
+                {{ peso(r.previous_assessed_value) }} → <span class="text-amber-700">{{ peso(r.new_assessed_value) }}</span>
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] text-gray-500">
+            <span>
+              Requested by <strong>{{ r.creator?.full_name || 'Staff' }}</strong> on {{ formatDate(r.created_at) }}
+            </span>
+            <span v-if="r.approver?.full_name">
+              Reviewed by <strong>{{ r.approver.full_name }}</strong>
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   </div>
