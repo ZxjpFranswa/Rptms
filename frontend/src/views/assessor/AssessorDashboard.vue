@@ -1,7 +1,7 @@
 <template>
   <div class="p-4 sm:p-6 space-y-6">
     <!-- Accurate Server-Side KPI Cards (Asia/Manila daily totals) -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <StatCard
         title="Pending Review"
         :value="summary.underReview"
@@ -31,16 +31,6 @@
         clickable
         :loading="propertyStore.summaryLoading"
         @click="router.push({ path: '/assessor/applications', query: { tab: 'all', status: 'Returned' } })"
-      />
-      <StatCard
-        title="Rejected Today"
-        :value="summary.rejectedToday"
-        :subtitle="`${summary.rejected} total rejected`"
-        icon="x"
-        color="red"
-        clickable
-        :loading="propertyStore.summaryLoading"
-        @click="router.push({ path: '/assessor/applications', query: { tab: 'all', status: 'Rejected' } })"
       />
       <StatCard
         title="Active Properties"

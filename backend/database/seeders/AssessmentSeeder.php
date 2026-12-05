@@ -54,6 +54,16 @@ class AssessmentSeeder extends Seeder
             if ($app->assessment) {
                 continue;
             }
+
+            // saveDraft() only accepts these application statuses; skip the rest.
+            if (! in_array($app->status, [
+                ApplicationStatus::Draft,
+                ApplicationStatus::PendingIntake,
+                ApplicationStatus::Returned,
+                ApplicationStatus::Active,
+            ], true)) {
+                continue;
+            }
             $items = [];
             if ($app->property_type === 'Agricultural') {
                 $items[] = [
@@ -123,6 +133,7 @@ class AssessmentSeeder extends Seeder
                 ];
             }
 
+            try {
             $assessment = $workflow->saveDraft($app, [
                 'pin' => $app->propertyDetail?->pin ?? '026-20-0001-001-01',
                 'arp_number' => $app->propertyDetail?->arp_number ?? '026-20-0001-0001',
@@ -142,6 +153,9 @@ class AssessmentSeeder extends Seeder
             if ($app->status === ApplicationStatus::Active) {
                 $workflow->approve($assessment, $assessor, 'Approved and verified');
                 $workflow->authorize($assessment, $assessor);
+            }
+            } catch (\Throwable $e) {
+                $this->command?->warn("Skipped assessment for {$app->intake_ref}: {$e->getMessage()}");
             }
         }
     }

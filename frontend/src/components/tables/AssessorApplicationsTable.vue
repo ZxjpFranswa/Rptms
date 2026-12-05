@@ -123,8 +123,8 @@ const tableTitle = computed(() =>
 
 const tableSubtitle = computed(() =>
   props.mode === 'pending'
-    ? 'Verify documents, confirm location and PIN, and approve, return, or reject submitted filings'
-    : 'Browse and inspect Active, Under Review, Returned, and Rejected property registration records',
+    ? 'Verify documents, confirm location and PIN, and approve, hold, or return submitted filings'
+    : 'Browse and inspect Active, Under Review, On Hold, and Returned property registration records',
 )
 
 const columns: Column[] = [

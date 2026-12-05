@@ -68,12 +68,12 @@ class ApplicationWorkflowTest extends TestCase
             'pin' => '026-20-0001-001-01',
         ])->assertStatus(422)->assertJsonValidationErrors(['documents']);
 
-        // Verify required documents (legacy v1 factory: Government ID & Title)
-        $this->patchJson("/api/applications/{$application->id}/documents/Government%20ID", [
+        // Verify required documents (Survey Plan & Title)
+        $this->patchJson("/api/applications/{$application->id}/documents/Survey%20Plan", [
             'uploadStatus' => 'Verified',
-            'reviewRemarks' => 'Matched original PhilSys ID presented at counter.',
+            'reviewRemarks' => 'Matched original approved survey plan presented at counter.',
         ])->assertOk()
-            ->assertJsonPath('reviewRemarks', 'Matched original PhilSys ID presented at counter.');
+            ->assertJsonPath('reviewRemarks', 'Matched original approved survey plan presented at counter.');
 
         $this->patchJson("/api/applications/{$application->id}/documents/Title", [
             'uploadStatus' => 'Verified',
@@ -404,7 +404,7 @@ class ApplicationWorkflowTest extends TestCase
         ]);
 
         Sanctum::actingAs($this->assessor);
-        foreach (['Government ID', 'Title', 'Exemption Document'] as $type) {
+        foreach (['Survey Plan', 'Title', 'Exemption Document'] as $type) {
             $this->patchJson("/api/applications/{$application->id}/documents/".rawurlencode($type), [
                 'uploadStatus' => 'Verified',
             ])->assertOk();
@@ -688,7 +688,7 @@ class ApplicationWorkflowTest extends TestCase
             'status' => ApplicationStatus::UnderReview,
             'verification_status' => 'Unverified',
             'intake_completeness' => 'Complete',
-            'checklist_version' => 1,
+            'checklist_version' => 2,
             'created_by' => $this->clerk->id,
         ]);
 
@@ -713,7 +713,7 @@ class ApplicationWorkflowTest extends TestCase
             'zip' => '4403',
         ]);
 
-        foreach (['Government ID', 'Title'] as $type) {
+        foreach (['Survey Plan', 'Title'] as $type) {
             $path = UploadedFile::fake()->create("{$type}.pdf", 100, 'application/pdf')
                 ->store("applications/{$app->id}", 'local');
             ApplicationDocument::create([

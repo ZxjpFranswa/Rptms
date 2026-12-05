@@ -187,8 +187,19 @@ class IntakeAutomationService
             || trim((string) ($tech?->south_boundary ?? '')) === ''
             || trim((string) ($tech?->east_boundary ?? '')) === ''
             || trim((string) ($tech?->west_boundary ?? '')) === '';
-        if ((int) ($application->checklist_version ?? 2) >= 2 && $boundariesMissing) {
-            $missingFields[] = 'Adjoining boundaries';
+        if ((int) ($application->checklist_version ?? 2) >= 2) {
+            if ($boundariesMissing) {
+                $missingFields[] = 'Adjoining boundaries';
+            }
+            if (trim((string) ($tech?->mapping_reference ?? '')) === '') {
+                $missingFields[] = 'Tax Map / TMCR reference';
+            }
+            if (! $tech?->ocular_inspection_date) {
+                $missingFields[] = 'Ocular inspection date';
+            }
+            if (! (bool) ($tech?->boundaries_verified ?? false)) {
+                $missingFields[] = 'Boundary & ocular confirmation';
+            }
         }
         if (! $prop || trim((string) $prop->pin) === '') {
             $missingFields[] = 'Assigned BLGF PIN';

@@ -34,6 +34,11 @@ class DocumentTypes
         'Authorization (SPA)',
     ];
 
+    public const OCT_CONDITIONAL = [
+        'Tax Declaration',
+        'Authorization (SPA)',
+    ];
+
     public const UNTITLED_REQUIRED = [
         'Affidavit',
         'Survey Plan',
@@ -46,13 +51,12 @@ class DocumentTypes
     ];
 
     public const BUILDING_REQUIRED = [
-        'Building Plans',
-        'Construction Specifications',
+        'Building Permit',
     ];
 
     public const BUILDING_CONDITIONAL = [
-        'Building Permit',
-        'Certificate of Occupancy',
+        'Building Plans',
+        'Construction Specifications',
     ];
 
     public const PLANTS_TREES_CONDITIONAL = [
@@ -361,15 +365,11 @@ class DocumentTypes
     /**
      * Dynamic required document list for Property Registration:
      *
-     * Checklist v2 (New registrations):
      * - Titled Property (TCT/OCT): Title, Survey Plan
      * - Untitled Property: Affidavit, Survey Plan
-     * - Building / Improvement (Land with Improvements): adds Building Plans, Construction Specifications
+     * - Building / Improvement (Land with Improvements): adds Building Permit (#1..#N)
      * - Non-owner declarant: adds Authorization (SPA)
      * - Tax Exemption claim: adds Exemption Document
-     *
-     * Checklist v1 (Pre-existing legacy applications):
-     * - Government ID + (Affidavit if Untitled else Title) + (Exemption Document if taxExempt)
      *
      * @return array<int, string>
      */
@@ -384,16 +384,6 @@ class DocumentTypes
         $isUntitled = strcasecmp(trim((string) $titleType), 'Untitled') === 0;
         $hasBuilding = strcasecmp(trim((string) $propertyKind), 'Land with Improvements') === 0;
         $resolvedBuildingCount = $hasBuilding ? max(1, min(50, $buildingCount)) : 0;
-
-        if ($checklistVersion <= 1) {
-            $required = ['Government ID'];
-            $required[] = $isUntitled ? 'Affidavit' : 'Title';
-            if ($taxExempt) {
-                $required[] = 'Exemption Document';
-            }
-
-            return $required;
-        }
 
         $required = $isUntitled ? self::UNTITLED_REQUIRED : self::TITLED_REQUIRED;
 
@@ -432,18 +422,16 @@ class DocumentTypes
         int $buildingCount = 1,
         int $plantsTreesCount = 0,
     ): array {
-        $isUntitled = strcasecmp(trim((string) $titleType), 'Untitled') === 0;
+        $normalizedTitle = trim((string) $titleType);
+        $isUntitled = strcasecmp($normalizedTitle, 'Untitled') === 0;
+        $isOct = strcasecmp($normalizedTitle, 'OCT') === 0;
         $hasBuilding = strcasecmp(trim((string) $propertyKind), 'Land with Improvements') === 0;
         $resolvedBuildingCount = $hasBuilding ? max(1, min(50, $buildingCount)) : 0;
         $resolvedPlantsCount = $hasPlantsTrees ? max(1, min(50, $plantsTreesCount)) : max(0, min(50, $plantsTreesCount));
 
         $slots = $isUntitled
             ? array_merge(self::UNTITLED_REQUIRED, self::UNTITLED_CONDITIONAL)
-            : array_merge(self::TITLED_REQUIRED, self::TITLED_CONDITIONAL);
-
-        if ($checklistVersion <= 1 && ! in_array('Government ID', $slots, true)) {
-            array_unshift($slots, 'Government ID');
-        }
+            : array_merge(self::TITLED_REQUIRED, $isOct ? self::OCT_CONDITIONAL : self::TITLED_CONDITIONAL);
 
         if (! $isOwnerDeclarant && ! in_array('Authorization (SPA)', $slots, true)) {
             $slots[] = 'Authorization (SPA)';

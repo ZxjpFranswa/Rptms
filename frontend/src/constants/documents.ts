@@ -28,6 +28,11 @@ export const TITLED_CONDITIONAL_DOCUMENT_TYPES = [
   'Authorization (SPA)',
 ] as const
 
+export const OCT_CONDITIONAL_DOCUMENT_TYPES = [
+  'Tax Declaration',
+  'Authorization (SPA)',
+] as const
+
 export const UNTITLED_REQUIRED_DOCUMENT_TYPES = [
   'Affidavit',
   'Survey Plan',
@@ -39,19 +44,18 @@ export const UNTITLED_CONDITIONAL_DOCUMENT_TYPES = [
   'Deed of Sale',
 ] as const
 
-export const BUILDING_CONDITIONAL_DOCUMENT_TYPES = [
+export const BUILDING_REQUIRED_DOCUMENT_TYPES = [
   'Building Permit',
-  'Certificate of Occupancy',
 ] as const
 
-export const BUILDING_REQUIRED_DOCUMENT_TYPES = [
+export const BUILDING_CONDITIONAL_DOCUMENT_TYPES = [
   'Building Plans',
   'Construction Specifications',
 ] as const
 
 export const BUILDING_DOCUMENT_TYPES = [
-  ...BUILDING_CONDITIONAL_DOCUMENT_TYPES,
   ...BUILDING_REQUIRED_DOCUMENT_TYPES,
+  ...BUILDING_CONDITIONAL_DOCUMENT_TYPES,
 ] as const
 
 export const PLANTS_TREES_CONDITIONAL_DOCUMENT_TYPES = [
@@ -270,7 +274,7 @@ export const DOCUMENT_DISPLAY_META: Record<string, DocumentDisplayMeta> = {
   'Building Permit': {
     type: 'Building Permit',
     displayName: 'Building Permit',
-    shortDescription: 'If applicable to the construction.',
+    shortDescription: 'Required for properties with buildings or permanent improvements.',
     category: 'building',
   },
   'Certificate of Occupancy': {
@@ -282,13 +286,13 @@ export const DOCUMENT_DISPLAY_META: Record<string, DocumentDisplayMeta> = {
   'Building Plans': {
     type: 'Building Plans',
     displayName: 'Building Plans / Floor Plans',
-    shortDescription: 'Required for properties with buildings or permanent improvements to verify layout and floor area.',
+    shortDescription: 'Optional — attach if available to help verify layout and floor area.',
     category: 'building',
   },
   'Construction Specifications': {
     type: 'Construction Specifications',
     displayName: 'Construction Cost / Building Specifications',
-    shortDescription: 'For collecting the necessary construction and improvement details; supporting documents may vary.',
+    shortDescription: 'Optional — for collecting construction and improvement details if available.',
     category: 'building',
   },
   'Agricultural / Crop Certification': {
@@ -408,33 +412,23 @@ export function getDocumentDisplayMeta(
 /**
  * Dynamic required documents for Property Registration:
  *
- * Checklist v2 (default for new registrations):
  * - Titled Property (TCT/OCT): Title, Survey Plan
  * - Untitled Property: Affidavit, Survey Plan
- * - Building / Improvement (Land with Improvements): adds Building Plans, Construction Specifications
+ * - Building / Improvement (Land with Improvements): adds Building Permit (#1..#N)
  * - Non-owner declarant: adds Authorization (SPA)
  * - Properties claiming tax exemption: adds Exemption Document
- *
- * Checklist v1 (legacy compatibility):
- * - Government ID + (Affidavit if Untitled else Title) + (Exemption Document if taxExempt)
  */
 export function requiredDocumentTypesFor(
   titleType?: string | null,
   taxExempt = false,
   isOwnerDeclarant = true,
-  checklistVersion = 2,
+  _checklistVersion = 2,
   propertyKind?: string | null,
   buildingCount = 1,
 ): string[] {
   const isUntitled = (titleType || '').trim().toLowerCase() === 'untitled'
   const hasBuilding = (propertyKind || 'Land').trim().toLowerCase() === 'land with improvements'
   const resolvedBuildingCount = hasBuilding ? Math.max(1, Math.min(50, Math.floor(buildingCount) || 1)) : 0
-
-  if (checklistVersion <= 1) {
-    const legacy = ['Government ID', isUntitled ? 'Affidavit' : 'Title']
-    if (taxExempt) legacy.push('Exemption Document')
-    return legacy
-  }
 
   const required: string[] = isUntitled
     ? [...UNTITLED_REQUIRED_DOCUMENT_TYPES]
@@ -468,13 +462,15 @@ export function applicableDocumentTypesFor(
   titleType?: string | null,
   taxExempt = false,
   isOwnerDeclarant = true,
-  checklistVersion = 2,
+  _checklistVersion = 2,
   propertyKind?: string | null,
   hasPlantsTrees = false,
   buildingCount = 1,
   plantsTreesCount = 0,
 ): string[] {
-  const isUntitled = (titleType || '').trim().toLowerCase() === 'untitled'
+  const normalizedTitle = (titleType || '').trim().toLowerCase()
+  const isUntitled = normalizedTitle === 'untitled'
+  const isOct = normalizedTitle === 'oct'
   const hasBuilding = (propertyKind || 'Land').trim().toLowerCase() === 'land with improvements'
   const resolvedBuildingCount = hasBuilding ? Math.max(1, Math.min(50, Math.floor(buildingCount) || 1)) : 0
   const resolvedPlantsCount = hasPlantsTrees
@@ -483,11 +479,10 @@ export function applicableDocumentTypesFor(
 
   const slots: string[] = isUntitled
     ? [...UNTITLED_REQUIRED_DOCUMENT_TYPES, ...UNTITLED_CONDITIONAL_DOCUMENT_TYPES]
-    : [...TITLED_REQUIRED_DOCUMENT_TYPES, ...TITLED_CONDITIONAL_DOCUMENT_TYPES]
-
-  if (checklistVersion <= 1 && !slots.includes('Government ID')) {
-    slots.unshift('Government ID')
-  }
+    : [
+        ...TITLED_REQUIRED_DOCUMENT_TYPES,
+        ...(isOct ? OCT_CONDITIONAL_DOCUMENT_TYPES : TITLED_CONDITIONAL_DOCUMENT_TYPES),
+      ]
 
   if (!isOwnerDeclarant && !slots.includes('Authorization (SPA)')) {
     slots.push('Authorization (SPA)')
@@ -591,10 +586,7 @@ export function getDocumentRequirementMeta(
   )
 
   if (required.includes(type)) {
-    if (
-      checklistVersion >= 2 &&
-      (ABSOLUTE_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(baseKey)
-    ) {
+    if ((ABSOLUTE_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(baseKey)) {
       return {
         mode: 'absolute',
         badgeLabel: 'Required',
@@ -603,21 +595,12 @@ export function getDocumentRequirementMeta(
       }
     }
 
-    if (checklistVersion <= 1 && baseKey === 'Government ID') {
-      return {
-        mode: 'absolute',
-        badgeLabel: 'Required',
-        shortLabel: 'Required',
-        triggerReason: 'Required for legacy Checklist v1 registrations.',
-      }
-    }
-
     let triggerReason = 'Required for this filing configuration.'
     if (baseKey === 'Title') {
       triggerReason = `Required because Ownership Type is ${titleType.toUpperCase() || 'Titled'}.`
     } else if (baseKey === 'Affidavit') {
       triggerReason = 'Required because Ownership Type is Untitled.'
-    } else if (baseKey === 'Building Plans' || baseKey === 'Construction Specifications') {
+    } else if (baseKey === 'Building Permit') {
       triggerReason = 'Required because Land with Improvements is declared.'
     } else if (baseKey === 'Authorization (SPA)') {
       triggerReason = 'Required because filing is made by a Representative / Non-Individual Owner.'
@@ -644,9 +627,9 @@ export function getDocumentRequirementMeta(
     optionalReason = isUntitled
       ? 'Optional supporting evidence for untitled parcel classification or possession.'
       : 'Optional supporting certification.'
-  } else if (baseKey === 'Building Permit' || baseKey === 'Certificate of Occupancy') {
+  } else if (baseKey === 'Building Plans' || baseKey === 'Construction Specifications') {
     optionalReason = hasBuilding
-      ? 'Optional building compliance reference if issued.'
+      ? 'Optional supporting building reference if available.'
       : 'Optional supporting document.'
   } else if (baseKey === 'Agricultural / Crop Certification') {
     optionalReason = 'Optional — attach MAO, PCA (coconut), or DENR plantation certification if applicable for declared plants/trees.'

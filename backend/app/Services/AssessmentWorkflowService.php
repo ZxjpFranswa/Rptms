@@ -24,8 +24,9 @@ class AssessmentWorkflowService
     public function __construct(
         private readonly AppraisalCalculationService $calculator,
         private readonly BillingService $billingService,
-
+        private readonly AuditService $audit,
         private readonly NotificationService $notifications,
+        private readonly DocumentStorageService $documents,
     ) {}
 
     /**
@@ -150,6 +151,14 @@ class AssessmentWorkflowService
                 $assessment->items()->create($item);
             }
 
+            if (in_array($application->status, [
+                ApplicationStatus::Draft,
+                ApplicationStatus::PendingIntake,
+                ApplicationStatus::Returned,
+            ], true)) {
+                $this->syncApplicationFromAssessmentItems($application, $computed['items']);
+            }
+
             $roleLabel = $user->role instanceof \BackedEnum ? $user->role->value : (string) $user->role;
             $this->recordHistory(
                 $assessment,
@@ -228,104 +237,161 @@ class AssessmentWorkflowService
             $effectiveYear = (int) ($existing?->effective_year ?? now()->year);
             $effectiveQuarter = (int) ($existing?->effective_quarter ?? 1);
 
-            $itemsData = [
-                [
-                    'item_type' => 'Land',
-                    'classification' => $classification,
-                    'actual_use' => $actualUse,
-                    'area_sqm' => max(0.0, $areaSqm),
-                    'unit_value' => 0,
-                    'adjustment_factor_pct' => 0,
-                    'assessment_level_pct' => 0,
-                    'details' => [],
-                ],
-            ];
-
-            $propertyKind = trim((string) ($detail?->property_kind ?? 'Land'));
-            if (strcasecmp($propertyKind, 'Land with Improvements') === 0) {
-                $resolvedBuildings = $technical?->resolvedBuildings() ?? [];
-                if (count($resolvedBuildings) === 0) {
-                    $resolvedBuildings = [[
-                        'classification' => $technical?->building_classification,
-                        'actualUse' => $technical?->building_actual_use,
-                        'structuralType' => $technical?->building_type,
-                        'floors' => $technical?->floors,
-                        'buildingArea' => $technical?->building_area,
-                        'yearBuilt' => $technical?->year_built,
-                    ]];
+            if ($existing && $forceSync && $existing->items->isNotEmpty()) {
+                // Re-syncing from Step 3 updates Land parcel specs (classification, area, PIN/ARP)
+                // while preserving Building and Plants/Trees items edited directly in Appraisal.
+                $itemsData = [];
+                $syncedPrimaryLand = false;
+                foreach ($existing->items as $existingItem) {
+                    $entry = [
+                        'item_type' => $existingItem->item_type,
+                        'classification' => $existingItem->classification,
+                        'actual_use' => $existingItem->actual_use,
+                        'area_sqm' => (float) $existingItem->area_sqm,
+                        'unit_value' => (float) $existingItem->unit_value,
+                        'adjustment_factor_pct' => (float) $existingItem->adjustment_factor_pct,
+                        'assessment_level_pct' => (float) $existingItem->assessment_level_pct,
+                        'details' => is_array($existingItem->details) ? $existingItem->details : [],
+                    ];
+                    if (! $syncedPrimaryLand && $existingItem->item_type === 'Land') {
+                        $classChanged = strcasecmp((string) $existingItem->classification, $classification) !== 0;
+                        $entry['classification'] = $classification;
+                        $entry['area_sqm'] = max(0.0, $areaSqm);
+                        if ($classChanged) {
+                            $entry['unit_value'] = 0;
+                            if (trim((string) ($detail?->actual_use ?? '')) !== '') {
+                                $entry['actual_use'] = $actualUse;
+                            }
+                        } elseif (trim((string) $existingItem->actual_use) === '') {
+                            $entry['actual_use'] = $actualUse;
+                        }
+                        $syncedPrimaryLand = true;
+                    }
+                    $itemsData[] = $entry;
                 }
-
-                foreach ($resolvedBuildings as $bldg) {
-                    $buildingArea = max(0.0, (float) ($bldg['buildingArea'] ?? 0));
-                    $storeys = max(1, (int) ($bldg['floors'] ?? 1));
-                    $structuralType = $this->normalizeBuildingStructuralType($bldg['structuralType'] ?? null);
-                    $buildingClassification = trim((string) ($bldg['classification'] ?? '')) ?: $classification;
-                    $declaredBuildingActualUse = trim((string) ($bldg['actualUse'] ?? ''));
-                    $buildingActualUse = $declaredBuildingActualUse !== ''
-                        ? $declaredBuildingActualUse
-                        : (in_array($actualUse, ['Residential', 'Commercial', 'Industrial', 'Agricultural', 'Timberland', 'Special'], true)
-                            ? $actualUse
-                            : 'Residential');
-                    $yearBuilt = ! empty($bldg['yearBuilt']) ? (int) $bldg['yearBuilt'] : 0;
-                    $ageYears = $yearBuilt > 0 ? max(0, $effectiveYear - $yearBuilt) : 0;
-
-                    $itemsData[] = [
-                        'item_type' => 'Building',
-                        'classification' => $buildingClassification,
-                        'actual_use' => $buildingActualUse,
-                        'area_sqm' => $buildingArea,
+                if (! $syncedPrimaryLand) {
+                    array_unshift($itemsData, [
+                        'item_type' => 'Land',
+                        'classification' => $classification,
+                        'actual_use' => $actualUse,
+                        'area_sqm' => max(0.0, $areaSqm),
                         'unit_value' => 0,
                         'adjustment_factor_pct' => 0,
                         'assessment_level_pct' => 0,
-                        'details' => [
-                            'structural_type' => $structuralType,
-                            'number_of_storeys' => $storeys,
-                            'year_built' => $yearBuilt,
-                            'age_years' => $ageYears,
-                            'building_description' => trim((string) ($bldg['structuralType'] ?? '')),
-                        ],
+                        'details' => [],
+                    ]);
+                }
+            } else {
+                $itemsData = [
+                    [
+                        'item_type' => 'Land',
+                        'classification' => $classification,
+                        'actual_use' => $actualUse,
+                        'area_sqm' => max(0.0, $areaSqm),
+                        'unit_value' => 0,
+                        'adjustment_factor_pct' => 0,
+                        'assessment_level_pct' => 0,
+                        'details' => [],
+                    ],
+                ];
+
+                $propertyKind = trim((string) ($detail?->property_kind ?? 'Land'));
+                if (strcasecmp($propertyKind, 'Land with Improvements') === 0) {
+                    $resolvedBuildings = $technical?->resolvedBuildings() ?? [];
+                    $targetBuildingCount = max(1, (int) ($technical?->declared_building_count ?? 1));
+                    while (count($resolvedBuildings) < $targetBuildingCount) {
+                        $resolvedBuildings[] = [
+                            'classification' => $classification,
+                            'actualUse' => $actualUse,
+                            'structuralType' => null,
+                            'floors' => 1,
+                            'buildingArea' => 0,
+                            'yearBuilt' => 0,
+                        ];
+                    }
+
+                    foreach ($resolvedBuildings as $bldg) {
+                        $buildingArea = max(0.0, (float) ($bldg['buildingArea'] ?? 0));
+                        $storeys = max(1, (int) ($bldg['floors'] ?? 1));
+                        $structuralType = $this->normalizeBuildingStructuralType($bldg['structuralType'] ?? null);
+                        $buildingClassification = trim((string) ($bldg['classification'] ?? '')) ?: $classification;
+                        $declaredBuildingActualUse = trim((string) ($bldg['actualUse'] ?? ''));
+                        $buildingActualUse = $declaredBuildingActualUse !== ''
+                            ? $declaredBuildingActualUse
+                            : (in_array($actualUse, ['Residential', 'Commercial', 'Industrial', 'Agricultural', 'Timberland', 'Special'], true)
+                                ? $actualUse
+                                : 'Residential');
+                        $yearBuilt = ! empty($bldg['yearBuilt']) ? (int) $bldg['yearBuilt'] : 0;
+                        $ageYears = $yearBuilt > 0 ? max(0, $effectiveYear - $yearBuilt) : 0;
+
+                        $itemsData[] = [
+                            'item_type' => 'Building',
+                            'classification' => $buildingClassification,
+                            'actual_use' => $buildingActualUse,
+                            'area_sqm' => $buildingArea,
+                            'unit_value' => 0,
+                            'adjustment_factor_pct' => 0,
+                            'assessment_level_pct' => 0,
+                            'details' => [
+                                'structural_type' => $structuralType,
+                                'number_of_storeys' => $storeys,
+                                'year_built' => $yearBuilt,
+                                'age_years' => $ageYears,
+                                'building_description' => trim((string) ($bldg['structuralType'] ?? '')),
+                            ],
+                        ];
+                    }
+                }
+
+                $declaredPlants = is_array($technical?->plants_trees) ? $technical->plants_trees : [];
+                $targetPlantsCount = max(0, (int) ($technical?->declared_plants_trees_count ?? 0));
+                while (count($declaredPlants) < $targetPlantsCount) {
+                    $declaredPlants[] = [
+                        'plantKind' => 'Coconut',
+                        'customPlantKind' => null,
+                        'ageBracket' => '10-20 years',
+                        'bearingStatus' => 'Bearing',
+                        'quantity' => 1,
                     ];
                 }
-            }
+                foreach ($declaredPlants as $plant) {
+                    if (! is_array($plant)) {
+                        continue;
+                    }
+                    $species = trim((string) ($plant['plantKind'] ?? ''));
+                    $qty = (int) ($plant['quantity'] ?? 0);
+                    if ($species === '' || $qty < 1) {
+                        continue;
+                    }
+                    $bracket = trim((string) ($plant['ageBracket'] ?? '10-20 years')) ?: '10-20 years';
+                    $bearing = trim((string) ($plant['bearingStatus'] ?? 'Bearing'));
+                    if (! in_array($bearing, ['Bearing', 'Non-bearing', 'N/A'], true)) {
+                        $bearing = 'Bearing';
+                    }
+                    $ageYears = $this->midpointAgeForPlantBracket($bracket);
+                    $plantDetails = [
+                        'plant_kind' => $species,
+                        'age_years' => $ageYears,
+                        'age_bracket' => $bracket,
+                        'bearing_status' => $bearing,
+                        'quantity_trees' => $qty,
+                        'manual_unit_value' => false,
+                    ];
+                    if (strcasecmp($species, 'Other') === 0) {
+                        $plantDetails['custom_plant_kind'] = trim((string) ($plant['customPlantKind'] ?? ''));
+                    }
 
-            $declaredPlants = is_array($technical?->plants_trees) ? $technical->plants_trees : [];
-            foreach ($declaredPlants as $plant) {
-                if (! is_array($plant)) {
-                    continue;
+                    $itemsData[] = [
+                        'item_type' => 'Plants/Trees',
+                        'classification' => 'Agricultural',
+                        'actual_use' => 'Agricultural',
+                        'area_sqm' => $qty,
+                        'unit_value' => 0,
+                        'adjustment_factor_pct' => 0,
+                        'assessment_level_pct' => 0,
+                        'details' => $plantDetails,
+                    ];
                 }
-                $species = trim((string) ($plant['plantKind'] ?? ''));
-                $qty = (int) ($plant['quantity'] ?? 0);
-                if ($species === '' || $qty < 1) {
-                    continue;
-                }
-                $bracket = trim((string) ($plant['ageBracket'] ?? '10-20 years')) ?: '10-20 years';
-                $bearing = trim((string) ($plant['bearingStatus'] ?? 'Bearing'));
-                if (! in_array($bearing, ['Bearing', 'Non-bearing', 'N/A'], true)) {
-                    $bearing = 'Bearing';
-                }
-                $ageYears = $this->midpointAgeForPlantBracket($bracket);
-                $plantDetails = [
-                    'plant_kind' => $species,
-                    'age_years' => $ageYears,
-                    'age_bracket' => $bracket,
-                    'bearing_status' => $bearing,
-                    'quantity_trees' => $qty,
-                    'manual_unit_value' => false,
-                ];
-                if (strcasecmp($species, 'Other') === 0) {
-                    $plantDetails['custom_plant_kind'] = trim((string) ($plant['customPlantKind'] ?? ''));
-                }
-
-                $itemsData[] = [
-                    'item_type' => 'Plants/Trees',
-                    'classification' => 'Agricultural',
-                    'actual_use' => 'Agricultural',
-                    'area_sqm' => $qty,
-                    'unit_value' => 0,
-                    'adjustment_factor_pct' => 0,
-                    'assessment_level_pct' => 0,
-                    'details' => $plantDetails,
-                ];
             }
 
             $isTaxable = $existing ? ($existing->taxability_status === 'Taxable') : true;
@@ -387,6 +453,94 @@ class AssessmentWorkflowService
 
             return null;
         }
+    }
+
+    /**
+     * Mirror Building and Plants/Trees items from a saved Draft Assessment back onto
+     * the application's property_kind, technicalData, and required document slots so
+     * Supporting Documents, detail views, and notices stay in lockstep with Appraisal.
+     */
+    private function syncApplicationFromAssessmentItems(Application $application, array $computedItems): void
+    {
+        $buildings = [];
+        $plantsTrees = [];
+
+        foreach ($computedItems as $item) {
+            $type = (string) ($item['item_type'] ?? '');
+            $details = is_array($item['details'] ?? null) ? $item['details'] : [];
+
+            if ($type === 'Building') {
+                $floors = isset($details['number_of_storeys']) ? (int) $details['number_of_storeys'] : null;
+                $area = isset($item['area_sqm']) ? round((float) $item['area_sqm'], 2) : null;
+                $yearBuilt = isset($details['year_built']) ? (int) $details['year_built'] : null;
+
+                $buildings[] = [
+                    'classification' => trim((string) ($item['classification'] ?? '')) ?: null,
+                    'actualUse' => trim((string) ($item['actual_use'] ?? '')) ?: null,
+                    'structuralType' => trim((string) ($details['structural_type'] ?? '')) ?: null,
+                    'floors' => ($floors !== null && $floors > 0) ? $floors : null,
+                    'buildingArea' => ($area !== null && $area > 0) ? $area : null,
+                    'yearBuilt' => ($yearBuilt !== null && $yearBuilt >= 1800) ? $yearBuilt : null,
+                ];
+            } elseif (in_array($type, ['Plants/Trees', 'Plants & Trees'], true)) {
+                $species = trim((string) ($details['plant_kind'] ?? ''));
+                $qty = max(1, (int) round((float) ($details['quantity_trees'] ?? $item['area_sqm'] ?? 0)));
+                if ($species === '') {
+                    continue;
+                }
+                $bearing = (string) ($details['bearing_status'] ?? 'Bearing');
+                if (! in_array($bearing, ['Bearing', 'Non-bearing', 'N/A'], true)) {
+                    $bearing = 'Bearing';
+                }
+                $plantsTrees[] = [
+                    'plantKind' => $species,
+                    'customPlantKind' => strcasecmp($species, 'Other') === 0
+                        ? (trim((string) ($details['custom_plant_kind'] ?? '')) ?: null)
+                        : null,
+                    'ageBracket' => trim((string) ($details['age_bracket'] ?? '10-20 years')) ?: '10-20 years',
+                    'bearingStatus' => $bearing,
+                    'quantity' => $qty,
+                ];
+            }
+        }
+
+        $propertyKind = count($buildings) > 0 ? 'Land with Improvements' : 'Land';
+
+        if ($application->propertyDetail) {
+            if ($application->propertyDetail->property_kind !== $propertyKind) {
+                $application->propertyDetail->property_kind = $propertyKind;
+                $application->propertyDetail->save();
+            }
+        } else {
+            $application->propertyDetail()->create([
+                'property_kind' => $propertyKind,
+                'land_classification' => trim((string) ($application->property_type ?? '')),
+                'actual_use' => '',
+                'total_area' => 0,
+                'area_unit' => 'sq.m',
+            ]);
+        }
+
+        $primaryBuilding = $buildings[0] ?? null;
+        $application->technicalData()->updateOrCreate(
+            ['application_id' => $application->id],
+            [
+                'building_classification' => $primaryBuilding['classification'] ?? null,
+                'building_actual_use' => $primaryBuilding['actualUse'] ?? null,
+                'building_type' => $primaryBuilding['structuralType'] ?? null,
+                'floors' => isset($primaryBuilding['floors']) ? (string) $primaryBuilding['floors'] : null,
+                'building_area' => isset($primaryBuilding['buildingArea']) ? (string) $primaryBuilding['buildingArea'] : null,
+                'year_built' => $primaryBuilding['yearBuilt'] ?? null,
+                'buildings' => count($buildings) > 0 ? $buildings : null,
+                'declared_building_count' => count($buildings),
+                'plants_trees' => count($plantsTrees) > 0 ? $plantsTrees : null,
+                'declared_plants_trees_count' => count($plantsTrees),
+            ],
+        );
+
+        $application->unsetRelation('propertyDetail');
+        $application->unsetRelation('technicalData');
+        $this->documents->ensureSlots($application);
     }
 
     /**
@@ -1446,7 +1600,7 @@ class AssessmentWorkflowService
                 $item->save();
             }
 
-
+            $computed = $this->recomputeAndPersistTotals($assessment);
 
             $assessment->update([
                 'effective_year' => $reassessment->effective_year,

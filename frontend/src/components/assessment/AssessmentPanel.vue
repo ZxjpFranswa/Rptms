@@ -138,6 +138,28 @@
 
         <!-- TAB 1: ITEMS & APPRAISAL -->
         <div v-show="activePanelTab === 'items'" class="space-y-6">
+          <!-- Wizard Single-Source-of-Truth Guidance -->
+          <div
+            v-if="embeddedInWizard"
+            class="rounded-xl border border-primary-200 bg-primary-50/70 px-4 py-3 text-xs text-primary-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+          >
+            <div>
+              <p class="font-bold text-primary-900">Appraisal &amp; Improvements (Land synced from Step 3)</p>
+              <p class="text-primary-800 mt-0.5">
+                Land classification and declared area are locked to Step 3 so Registration and Appraisal never diverge. Set Land SMV details below, and add or edit Buildings and Plants/Trees directly here — required document slots on Step 6 update automatically when saved.
+              </p>
+            </div>
+            <div v-if="canEdit" class="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                class="px-2.5 py-1.5 rounded-lg font-semibold bg-white text-primary-800 border border-primary-300 hover:bg-primary-100 whitespace-nowrap transition"
+                @click="emit('editStep', 2)"
+              >
+                Edit Land (Step 3)
+              </button>
+            </div>
+          </div>
+
           <!-- Record header and RPVARA guidance -->
           <div class="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
             <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -146,8 +168,10 @@
                 <input v-model="form.pin" disabled class="field font-mono bg-gray-50" />
               </label>
               <label class="text-sm">
-                <span class="block font-medium text-gray-700 mb-1">ARP Number</span>
-                <input v-model="form.arp_number" :disabled="!canEdit" class="field" />
+                <span class="block font-medium text-gray-700 mb-1">
+                  {{ embeddedInWizard ? 'ARP / Prev. TD (Locked to Step 3)' : 'ARP Number' }}
+                </span>
+                <input v-model="form.arp_number" :disabled="!canEdit || embeddedInWizard" class="field" />
               </label>
               <label class="text-sm">
                 <span class="block font-medium text-gray-700 mb-1">Effective Year</span>
@@ -213,14 +237,55 @@
                   </span>
                 </div>
 
-                <button
-                  v-if="canEdit && form.items.length > 1 && !(item.item_type === 'Land' && i === 0)"
-                  type="button"
-                  class="text-xs font-semibold text-red-600 hover:text-red-800"
-                  @click="removeItem(i)"
-                >
-                  Remove Item
-                </button>
+                <div class="flex items-center gap-3 flex-wrap">
+                  <button
+                    v-if="embeddedInWizard && item.item_type === 'Building'"
+                    type="button"
+                    class="text-xs font-semibold text-purple-700 hover:underline"
+                    @click="emit('openDocument', documentSlotForItem(i, 'Building'))"
+                  >
+                    Attach Building Docs →
+                  </button>
+                  <button
+                    v-else-if="embeddedInWizard && item.item_type === 'Plants/Trees'"
+                    type="button"
+                    class="text-xs font-semibold text-emerald-700 hover:underline"
+                    @click="emit('openDocument', documentSlotForItem(i, 'Plants/Trees'))"
+                  >
+                    Attach Crop Cert →
+                  </button>
+                  <button
+                    v-if="canEdit && form.items.length > 1 && !(item.item_type === 'Land' && i === 0)"
+                    type="button"
+                    class="text-xs font-semibold text-red-600 hover:text-red-800"
+                    @click="removeItem(i)"
+                  >
+                    Remove Item
+                  </button>
+                  <button
+                    v-else-if="embeddedInWizard && canEdit && item.item_type === 'Land'"
+                    type="button"
+                    class="text-xs font-semibold text-primary-700 hover:underline"
+                    @click="emit('editStep', 2)"
+                  >
+                    Edit Land in Step 3
+                  </button>
+                </div>
+              </div>
+
+              <!-- Synced Land Summary Strip (Wizard Mode: Land legal specs come from Step 3) -->
+              <div
+                v-if="embeddedInWizard && item.item_type === 'Land'"
+                class="mb-4 rounded-lg border border-blue-100 bg-blue-50/50 px-3.5 py-2.5 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs text-gray-700"
+              >
+                <span>
+                  <span class="text-gray-500">Classification:</span>
+                  <strong class="ml-1 text-gray-900">{{ item.classification || '—' }}</strong>
+                </span>
+                <span>
+                  <span class="text-gray-500">Declared Area:</span>
+                  <strong class="ml-1 text-gray-900">{{ Number(item.area_sqm || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 }) }} sq.m</strong>
+                </span>
               </div>
 
               <!-- Item Fields -->
@@ -372,6 +437,12 @@
                     />
                     <p class="mt-1 text-xs text-gray-500">Age: {{ buildingAge(item) }} years</p>
                   </label>
+                  <p
+                    v-if="buildingFootprintWarning(item)"
+                    class="col-span-full text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"
+                  >
+                    <strong>Area Check:</strong> {{ buildingFootprintWarning(item) }}
+                  </p>
                   <label class="col-span-full flex items-start gap-2 text-sm text-gray-700">
                     <input
                       type="checkbox"
@@ -428,7 +499,7 @@
 
                 <!-- Standard Land Inputs -->
                 <template v-else-if="item.item_type === 'Land'">
-                  <label class="text-sm">
+                  <label v-if="!embeddedInWizard" class="text-sm">
                     <span class="lbl">Classification</span>
                     <select v-model="item.classification" :disabled="!canEdit" class="field" @change="lookupSmv(item)">
                       <option v-if="!landClassifications.includes(item.classification)" :value="item.classification">
@@ -464,7 +535,7 @@
                       <option v-for="use in actualUseOptions" :key="use">{{ use }}</option>
                     </select>
                   </label>
-                  <label class="text-sm">
+                  <label v-if="!embeddedInWizard" class="text-sm">
                     <span class="lbl">Area (sq.m)</span>
                     <input v-model.number="item.area_sqm" type="number" min="0" step="0.01" :disabled="!canEdit" class="field" />
                   </label>
@@ -665,7 +736,7 @@
               Save &amp; Submit for Review
             </button>
             <span v-if="embeddedInWizard" class="text-xs text-gray-500">
-              Save your appraisal draft, then click <strong>Next</strong> below to review &amp; submit the complete packet.
+              Save your appraisal draft, or click <strong>Next</strong> below to save and proceed to Supporting Documents.
             </span>
           </div>
         </div>
@@ -988,16 +1059,13 @@
             <textarea
               v-model="decisionText"
               rows="3"
-              placeholder="Remarks (required for Return / Reject)"
+              placeholder="Remarks (required for Return to Clerk)"
               class="field"
             />
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button type="button" class="btn-green" :disabled="busy" @click="decide('approve')">Approve</button>
               <button type="button" class="btn-yellow" :disabled="busy || !decisionText.trim()" @click="decide('return')">
                 Return to Clerk
-              </button>
-              <button type="button" class="btn-red" :disabled="busy || !decisionText.trim()" @click="decide('reject')">
-                Reject
               </button>
             </div>
           </template>
@@ -1173,7 +1241,6 @@ import {
   fetchModifierScheduleApi,
   fetchSmvApi,
   lookupPlantPriceApi,
-  rejectAssessmentApi,
   reopenAssessmentApi,
   returnAssessmentApi,
   saveAssessmentTaxabilityApi,
@@ -1251,7 +1318,12 @@ const props = withDefaults(defineProps<Props>(), {
   sourceConflictNotes: null,
 })
 
-const emit = defineEmits<{ (e: 'changed'): void }>()
+const emit = defineEmits<{
+  (e: 'changed'): void
+  (e: 'editStep', step: number): void
+  (e: 'openDocument', docType: string): void
+  (e: 'itemsChanged', payload: { buildings: BuildingDeclaration[]; plantsTrees: PlantTreeDeclaration[] }): void
+}>()
 
 const plantSpeciesList = plantSpeciesOptions
 const plantAgeBrackets = [
@@ -1621,9 +1693,51 @@ const blankItem = (type: ItemType): AssessmentItemInput => {
   }
 }
 
+const documentSlotForItem = (index: number, type: 'Building' | 'Plants/Trees'): string => {
+  let ord = 0
+  for (let idx = 0; idx <= index; idx++) {
+    if (form.items[idx]?.item_type === type) ord++
+  }
+  const base = type === 'Building' ? 'Building Permit' : 'Agricultural / Crop Certification'
+  return ord <= 1 ? base : `${base} #${ord}`
+}
+
+const extractDeclarationsFromItems = () => {
+  const buildings: BuildingDeclaration[] = []
+  const plantsTrees: PlantTreeDeclaration[] = []
+  for (const item of form.items) {
+    if (item.item_type === 'Building') {
+      buildings.push({
+        classification: item.classification || '',
+        actualUse: item.actual_use || '',
+        structuralType: String(item.details?.structural_type || ''),
+        floors: item.details?.number_of_storeys != null ? String(item.details.number_of_storeys) : '',
+        buildingArea: item.area_sqm != null && Number(item.area_sqm) > 0 ? String(item.area_sqm) : '',
+        yearBuilt: item.details?.year_built != null && Number(item.details.year_built) > 0 ? String(item.details.year_built) : '',
+      })
+    } else if (item.item_type === 'Plants/Trees') {
+      const species = String(item.details?.plant_kind || 'Coconut')
+      plantsTrees.push({
+        plantKind: species,
+        customPlantKind: species === 'Other' ? String(item.details?.custom_plant_kind || '') : '',
+        ageBracket: displayedPlantAgeBracket(item),
+        bearingStatus: (item.details?.bearing_status as 'Bearing' | 'Non-bearing' | 'N/A') || 'Bearing',
+        quantity: Math.max(1, Number(item.details?.quantity_trees ?? item.area_sqm) || 1),
+      })
+    }
+  }
+  return { buildings, plantsTrees }
+}
+
+const emitLiveItems = () => {
+  if (loading.value || !props.embeddedInWizard || !canEdit.value) return
+  emit('itemsChanged', extractDeclarationsFromItems())
+}
+
 const addItem = async (type: ItemType) => {
   const item = blankItem(type)
   form.items.push(item)
+  emitLiveItems()
   if (type === 'Plants/Trees') {
     await autoPricePlant(item)
   } else {
@@ -1631,7 +1745,10 @@ const addItem = async (type: ItemType) => {
   }
 }
 
-const removeItem = (i: number) => form.items.splice(i, 1)
+const removeItem = (i: number) => {
+  form.items.splice(i, 1)
+  emitLiveItems()
+}
 
 const setDepreciation = (item: AssessmentItemInput, value: string) => {
   item.details = { ...(item.details ?? {}), depreciation_pct: Number(value) || 0 }
@@ -1662,6 +1779,18 @@ const buildingSummary = (item: AssessmentItemInput) => {
 const buildingAge = (item: AssessmentItemInput) => {
   const yearBuilt = Number(item.details?.year_built) || 0
   return yearBuilt ? Math.max(0, currentYear - yearBuilt) : 0
+}
+
+const buildingFootprintWarning = (item: AssessmentItemInput): string | null => {
+  const landSqm = Number(landItems.value[0]?.area_sqm || props.defaultArea || 0)
+  const bArea = Number(item.area_sqm)
+  const storeys = Math.max(1, Number(item.details?.number_of_storeys) || 1)
+  if (landSqm <= 0 || !Number.isFinite(bArea) || bArea <= 0) return null
+  const estFootprint = bArea / storeys
+  if (estFootprint > landSqm) {
+    return `Estimated building footprint (${estFootprint.toLocaleString('en-PH', { maximumFractionDigits: 2 })} sq.m across ${storeys} storey${storeys === 1 ? '' : 's'}) exceeds the declared land area (${landSqm.toLocaleString('en-PH', { maximumFractionDigits: 2 })} sq.m). Please double-check floor area, storeys, or land area.`
+  }
+  return null
 }
 
 const updateBuildingDepreciationSuggestion = (item: AssessmentItemInput) => {
@@ -2040,6 +2169,7 @@ watch(
     form.effective_year,
   ],
   () => {
+    emitLiveItems()
     if (
       !canEdit.value &&
       !canPriceCustomPlants.value &&
@@ -2073,6 +2203,9 @@ const load = async () => {
   } finally {
     loading.value = false
   }
+  if (!error.value && form.items.length > 0) {
+    emitLiveItems()
+  }
 }
 
 onMounted(load)
@@ -2104,17 +2237,35 @@ const payload = () => ({
 
 const save = () => run(() => saveAssessmentApi(props.applicationId, payload()))
 
+const saveDraft = async (): Promise<boolean> => {
+  if (!canEdit.value) return true
+  busy.value = true
+  error.value = ''
+  try {
+    await saveAssessmentApi(props.applicationId, payload())
+    emit('changed')
+    await load()
+    return true
+  } catch (e) {
+    error.value = parseApiError(e).message
+    return false
+  } finally {
+    busy.value = false
+  }
+}
+
+defineExpose({ saveDraft })
+
 const saveAndSubmit = () =>
   run(async () => {
     await saveAssessmentApi(props.applicationId, payload())
     await submitAssessmentApi(props.applicationId)
   })
 
-const decide = (action: 'approve' | 'return' | 'reject') =>
+const decide = (action: 'approve' | 'return') =>
   run(async () => {
     if (action === 'approve') await approveAssessmentApi(props.applicationId, decisionText.value)
     if (action === 'return') await returnAssessmentApi(props.applicationId, decisionText.value)
-    if (action === 'reject') await rejectAssessmentApi(props.applicationId, decisionText.value)
     decisionText.value = ''
   })
 

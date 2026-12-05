@@ -4,7 +4,7 @@
       <div>
         <h2 class="text-xl font-bold text-gray-900 dark:text-white">Property Registrations</h2>
         <p class="text-sm text-gray-600 dark:text-gray-400 mt-0.5">
-          {{ summary.underReview }} under review · {{ summary.onHold }} on hold · {{ summary.active }} active · {{ summary.returned }} returned · {{ summary.rejected }} rejected
+          {{ summary.underReview }} under review · {{ summary.onHold }} on hold · {{ summary.active }} active · {{ summary.returned }} returned<template v-if="summary.rejected > 0"> · {{ summary.rejected }} rejected</template>
         </p>
       </div>
 

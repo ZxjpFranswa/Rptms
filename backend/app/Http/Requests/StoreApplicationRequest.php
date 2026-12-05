@@ -200,6 +200,16 @@ class StoreApplicationRequest extends FormRequest
                 }
             }
 
+            if (trim((string) $this->input('technical.mappingReference', '')) === '') {
+                $v->errors()->add('technical.mappingReference', 'Tax Map / TMCR Section Reference is required.');
+            }
+            if (trim((string) $this->input('technical.ocularInspectionDate', '')) === '') {
+                $v->errors()->add('technical.ocularInspectionDate', 'Ocular Inspection Date is required.');
+            }
+            if (! (bool) $this->input('technical.boundariesVerified', false)) {
+                $v->errors()->add('technical.boundariesVerified', 'Please confirm that parcel boundaries, actual land use, and improvements were verified against the Tax Map / ocular inspection.');
+            }
+
             if ((bool) $this->input('taxExempt', false) && trim((string) $this->input('exemptionNotes', '')) === '') {
                 $v->errors()->add('exemptionNotes', 'Exemption claim legal basis and notes are required when claiming tax exemption.');
             }

@@ -136,7 +136,7 @@
               </router-link>
               <router-link
                 v-if="role === 'clerk' && ['Draft', 'Pending_Intake', 'Returned'].includes(selected.application_status)"
-                :to="{ name: 'NewRegistration', query: { edit: selected.application_id, step: '5' } }"
+                :to="{ name: 'NewRegistration', query: { edit: selected.application_id, step: '4' } }"
                 class="px-3.5 py-2 text-xs font-semibold text-primary-800 bg-primary-50 border border-primary-200 hover:bg-primary-100 rounded-lg whitespace-nowrap transition"
                 @click="close"
               >

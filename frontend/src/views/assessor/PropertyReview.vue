@@ -737,14 +737,17 @@
                 <textarea
                   id="assessor-decision-remarks"
                   v-model="decision.remarks"
-                  placeholder="Enter clear decision remarks, hold justification, correction instructions, or grounds for rejection..."
+                  placeholder="Enter clear decision remarks, hold justification, or correction instructions..."
                   class="w-full px-4 py-3 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600"
                   rows="4"
                 />
               </div>
 
               <!-- Action Selector -->
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div
+                class="grid grid-cols-1 gap-3"
+                :class="property.status === 'Under_Review' ? 'sm:grid-cols-3' : 'sm:grid-cols-1'"
+              >
                 <button
                   v-if="property.status === 'Under_Review'"
                   type="button"
@@ -783,18 +786,6 @@
                 >
                   Return for Correction
                 </button>
-                <button
-                  type="button"
-                  :class="[
-                    'px-4 py-3 text-sm font-semibold rounded-lg transition border-2',
-                    decision.action === 'reject'
-                      ? 'bg-red-600 text-white border-red-700 shadow-sm'
-                      : 'bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-200 border-red-200 dark:border-red-800 hover:bg-red-100',
-                  ]"
-                  @click="decision.action = 'reject'"
-                >
-                  Reject Registration
-                </button>
               </div>
 
               <!-- Approve Panel -->
@@ -808,21 +799,13 @@
                 <p v-if="property.taxExempt && property.assessmentSummary?.taxabilityStatus !== 'Exempt'" class="text-xs text-amber-900 dark:text-amber-200">
                   Note: The declarant claimed tax exemption, while official taxability is currently <strong>Taxable</strong>. If exempt under RA 7160 Sec. 234, update Taxability in the <strong>Appraisal &amp; Valuation</strong> tab before issuing the Tax Declaration.
                 </p>
-                <label class="flex items-center gap-3 cursor-pointer">
-                  <input
-                    v-model="decision.activateNow"
-                    type="checkbox"
-                    :disabled="!canApprove"
-                    class="w-4 h-4 rounded border-gray-300 text-primary-600"
-                  />
-                  <span class="text-sm text-emerald-900 dark:text-emerald-200">
-                    I confirm the property details, BLGF PIN, supporting documents, and appraisal valuation to establish the official Property Master Record and issue the Tax Declaration.
-                  </span>
-                </label>
+                <p class="text-sm text-emerald-900 dark:text-emerald-200">
+                  Approving establishes the official Property Master Record with the confirmed BLGF PIN and issues the official Tax Declaration.
+                </p>
                 <button
                   type="button"
                   class="w-full px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition"
-                  :disabled="!canApprove || !decision.activateNow || submittingDecision"
+                  :disabled="!canApprove || submittingDecision"
                   @click="confirmDecision"
                 >
                   {{ submittingDecision ? 'Approving & Issuing Tax Declaration...' : 'Confirm, Approve & Issue Tax Declaration' }}
@@ -862,24 +845,6 @@
                   @click="confirmDecision"
                 >
                   {{ submittingDecision ? 'Returning...' : 'Confirm Return to Clerk' }}
-                </button>
-              </div>
-
-              <!-- Reject Panel -->
-              <div
-                v-if="decision.action === 'reject'"
-                class="p-4 bg-red-50 dark:bg-red-950/30 rounded-xl border border-red-200 dark:border-red-800 space-y-3"
-              >
-                <p class="text-sm text-red-900 dark:text-red-200">
-                  Remarks above are required and will be permanently recorded as the grounds for rejection.
-                </p>
-                <button
-                  type="button"
-                  class="w-full px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition"
-                  :disabled="decision.remarks.trim().length < 3 || submittingDecision"
-                  @click="confirmDecision"
-                >
-                  {{ submittingDecision ? 'Rejecting...' : 'Confirm Rejection' }}
                 </button>
               </div>
             </template>
@@ -1007,14 +972,13 @@ const tabs = [
 ]
 
 const decision = ref({
-  action: null as null | 'approve' | 'hold' | 'return' | 'reject',
+  action: null as null | 'approve' | 'hold' | 'return',
   remarks: '',
   pin: '',
   arpNumber: '',
   mappingReference: '',
   ocularInspectionDate: '',
   boundariesVerified: false,
-  activateNow: false,
 })
 
 const todayIso = todayIsoDate()
@@ -1287,12 +1251,6 @@ const confirmDecision = async () => {
       if (decision.value.remarks.trim().length < 3) return
       await propertyStore.assessorReturn(id, decision.value.remarks.trim())
       toast.warning(`Registration ${property.value.intakeRef} returned to clerk for correction.`)
-      void propertyStore.fetchSummary()
-      showDeficiencyNotice.value = true
-    } else if (decision.value.action === 'reject') {
-      if (decision.value.remarks.trim().length < 3) return
-      await propertyStore.assessorReject(id, decision.value.remarks.trim())
-      toast.info(`Registration ${property.value.intakeRef} rejected.`)
       void propertyStore.fetchSummary()
       showDeficiencyNotice.value = true
     }

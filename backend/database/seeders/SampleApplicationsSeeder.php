@@ -278,7 +278,7 @@ class SampleApplicationsSeeder extends Seeder
                     'is_owner_declarant' => true,
                     'declarant_capacity' => 'Owner',
                     'prior_record_search_confirmed' => $row['status'] !== ApplicationStatus::Draft,
-                    'checklist_version' => 1,
+                    'checklist_version' => 2,
                     'created_by' => $clerk?->id,
                     'reviewed_by' => in_array($row['status'], [ApplicationStatus::Active, ApplicationStatus::Returned, ApplicationStatus::Rejected], true) ? $assessor?->id : null,
                     'approved_at' => $isActive ? now() : null,
@@ -389,7 +389,6 @@ class SampleApplicationsSeeder extends Seeder
                 $this->seedDoc($application->id, 'Title', DocumentUploadStatus::Verified, 'title.pdf');
                 $this->seedDoc($application->id, 'Tax Declaration', DocumentUploadStatus::Verified, 'tax_dec.pdf');
                 $this->seedDoc($application->id, 'Survey Plan', DocumentUploadStatus::Uploaded, 'survey.pdf');
-                $this->seedDoc($application->id, 'Government ID', DocumentUploadStatus::Verified, 'id.jpg');
             }
         }
     }

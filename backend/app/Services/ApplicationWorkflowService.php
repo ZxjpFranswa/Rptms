@@ -1078,6 +1078,20 @@ class ApplicationWorkflowService
             }
         }
 
+        // 3c. Tax Mapping & Ocular Inspection verification (BLGF v2 Clerk field verification gate)
+        if ($checklistVersion >= 2) {
+            $tech = $application->technicalData;
+            if (trim((string) ($tech?->mapping_reference ?? '')) === '') {
+                $errors['technical.mappingReference'] = ['Tax Map / TMCR Section Reference is required before submission.'];
+            }
+            if (! $tech?->ocular_inspection_date) {
+                $errors['technical.ocularInspectionDate'] = ['Ocular Inspection Date is required before submission.'];
+            }
+            if (! (bool) ($tech?->boundaries_verified ?? false)) {
+                $errors['technical.boundariesVerified'] = ['Please confirm that parcel boundaries, actual land use, and improvements were verified against the Tax Map / ocular inspection.'];
+            }
+        }
+
         // 4. Required documents uploaded AND Clerk-verified + zero rejected documents
         $missing = $this->documents->missingRequired($application);
         if (count($missing) > 0) {
