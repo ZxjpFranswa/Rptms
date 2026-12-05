@@ -87,6 +87,12 @@ class ApplicationWorkflowService
 
     public function submitDraft(Application $application, User $user): Application
     {
+        if ($application->isUnsubmittedTaxpayerDraft()) {
+            throw ValidationException::withMessages([
+                'application' => 'Unsubmitted Taxpayer Portal drafts cannot be submitted by staff until the taxpayer formally submits them.',
+            ]);
+        }
+
         $this->assertReadyForSubmission($application);
 
         return DB::transaction(function () use ($application, $user) {

@@ -33,6 +33,7 @@ class AssessmentController extends Controller
         $isAssessor = $request->user()->role === UserRole::MunicipalAssessor;
 
         $base = Application::query()
+            ->visibleToStaff()
             ->with(['assessment.taxDeclaration', 'assessment.items', 'propertyDetail', 'technicalData', 'property']);
 
         if ($isAssessor) {
@@ -413,6 +414,8 @@ class AssessmentController extends Controller
      */
     public function store(Request $request, Application $application): JsonResponse
     {
+        $this->authorize('view', $application);
+
         $data = $request->validate([
             'pin' => ['nullable', 'string'],
             'arp_number' => ['nullable', 'string'],
@@ -543,6 +546,8 @@ class AssessmentController extends Controller
      */
     public function submit(Request $request, Application $application): JsonResponse
     {
+        $this->authorize('view', $application);
+
         $assessment = $application->assessment;
         if (!$assessment) {
             return response()->json(['message' => 'Please save assessment draft before submitting.'], 422);
@@ -650,6 +655,7 @@ class AssessmentController extends Controller
      */
     public function reassessments(Application $application): JsonResponse
     {
+        $this->authorize('view', $application);
 
         $reassessments = $application->reassessments()
             ->with(['creator:id,full_name', 'approver:id,full_name', 'declarationChange'])

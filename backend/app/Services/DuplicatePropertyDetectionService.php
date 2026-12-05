@@ -46,6 +46,7 @@ class DuplicatePropertyDetectionService
         ];
 
         $baseAppQuery = fn () => Application::query()
+            ->visibleToStaff()
             ->with(['propertyDetail', 'location'])
             ->where('status', '!=', ApplicationStatus::Rejected->value)
             ->when($excludeApplicationId, fn ($q) => $q->where('id', '!=', $excludeApplicationId));

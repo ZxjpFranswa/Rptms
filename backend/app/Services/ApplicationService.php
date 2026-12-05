@@ -46,6 +46,7 @@ class ApplicationService
             $application = Application::create([
                 'intake_ref' => $this->intakeRefGenerator->next(),
                 'transaction_type' => 'New Property Registration',
+                'submission_channel' => 'counter',
                 'taxpayer_id' => $taxpayer?->id,
                 'taxpayer_name' => $taxpayerName,
                 'property_type' => $propertyType,

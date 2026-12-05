@@ -236,6 +236,7 @@ class TaxpayerMatchingService
         }
 
         $appMatches = Application::query()
+            ->visibleToStaff()
             ->whereRaw('LOWER(TRIM(intake_ref)) = ?', [$normalized])
             ->whereNotNull('taxpayer_id')
             ->pluck('taxpayer_id')

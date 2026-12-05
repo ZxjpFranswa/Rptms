@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\ApplicationStatus;
 use App\Enums\ExemptionClaimStatus;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -88,6 +89,25 @@ class Application extends Model
             'status' => ApplicationStatus::class,
             'exemption_claim_status' => ExemptionClaimStatus::class,
         ];
+    }
+
+    public function isUnsubmittedTaxpayerDraft(): bool
+    {
+        return $this->status === ApplicationStatus::Draft
+            && $this->submission_channel === 'taxpayer_portal';
+    }
+
+    /**
+     * Exclude private unsubmitted Taxpayer Portal drafts from staff queues, summaries,
+     * assessment workspaces, and duplicate checks until formally submitted by the taxpayer.
+     */
+    public function scopeVisibleToStaff(Builder $query): Builder
+    {
+        return $query->where(function (Builder $q) {
+            $q->where('status', '!=', ApplicationStatus::Draft->value)
+                ->orWhereNull('submission_channel')
+                ->orWhere('submission_channel', '!=', 'taxpayer_portal');
+        });
     }
 
     public function taxpayer(): BelongsTo

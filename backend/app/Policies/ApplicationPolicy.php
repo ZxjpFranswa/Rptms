@@ -15,6 +15,10 @@ class ApplicationPolicy
             return (bool) $user->taxpayer_id && $application->taxpayer_id === $user->taxpayer_id;
         }
 
+        if ($application->isUnsubmittedTaxpayerDraft()) {
+            return false;
+        }
+
         return in_array($user->role, [
             UserRole::AssessmentClerk,
             UserRole::MunicipalAssessor,
@@ -24,7 +28,7 @@ class ApplicationPolicy
 
     public function update(User $user, Application $application): bool
     {
-        if ($user->role !== UserRole::AssessmentClerk) {
+        if ($user->role !== UserRole::AssessmentClerk || $application->isUnsubmittedTaxpayerDraft()) {
             return false;
         }
 
@@ -49,7 +53,8 @@ class ApplicationPolicy
     public function delete(User $user, Application $application): bool
     {
         return $user->role === UserRole::AssessmentClerk
-            && $application->status === ApplicationStatus::Draft;
+            && $application->status === ApplicationStatus::Draft
+            && ! $application->isUnsubmittedTaxpayerDraft();
     }
 
     public function deleteAsTaxpayer(User $user, Application $application): bool
@@ -68,6 +73,10 @@ class ApplicationPolicy
 
     public function verifyDocument(User $user, Application $application): bool
     {
+        if ($application->isUnsubmittedTaxpayerDraft()) {
+            return false;
+        }
+
         if ($user->role === UserRole::AssessmentClerk) {
             return in_array($application->status, [
                 ApplicationStatus::Draft,

@@ -51,6 +51,7 @@ class ApplicationController extends Controller
         $todayEnd = $nowManila->copy()->endOfDay()->timezone($appTz);
 
         $counts = Application::query()
+            ->visibleToStaff()
             ->selectRaw('status, COUNT(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status');
@@ -94,6 +95,7 @@ class ApplicationController extends Controller
             ->count();
 
         $byBarangay = Application::query()
+            ->visibleToStaff()
             ->where('barangay', '!=', '')
             ->selectRaw('barangay, COUNT(*) as total')
             ->groupBy('barangay')
@@ -238,7 +240,9 @@ class ApplicationController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $query = Application::query()->with($this->applications->eagerRelations());
+        $query = Application::query()
+            ->visibleToStaff()
+            ->with($this->applications->eagerRelations());
 
         if ($status = $request->query('status')) {
             $statuses = array_filter(array_map('trim', explode(',', (string) $status)));

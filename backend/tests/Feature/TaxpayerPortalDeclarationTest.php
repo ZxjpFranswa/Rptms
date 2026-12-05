@@ -302,4 +302,99 @@ class TaxpayerPortalDeclarationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('assessmentSummary.tdNumber', $approvedRes->json('assessmentSummary.tdNumber'));
     }
+
+    public function test_unsubmitted_taxpayer_portal_draft_is_hidden_from_clerk_and_staff_until_submitted(): void
+    {
+        // Taxpayer A creates a private online portal draft
+        Sanctum::actingAs($this->taxpayerUserA);
+        $portalDraft = $this->postJson('/api/portal/declarations', [
+            'property' => [
+                'titleType' => 'TCT',
+                'titleNumber' => 'TCT-PRIVATE-DRAFT-001',
+                'propertyKind' => 'Land',
+                'landClassification' => 'Residential',
+                'totalArea' => 200,
+                'areaUnit' => 'sq.m',
+            ],
+            'location' => [
+                'street' => 'Rizal St.',
+                'barangay' => 'Bell (Poblacion)',
+            ],
+            'technical' => [
+                'northBoundary' => 'Road',
+                'southBoundary' => 'Lot 2',
+                'eastBoundary' => 'Lot 3',
+                'westBoundary' => 'Lot 4',
+            ],
+        ])->assertCreated();
+        $portalDraftId = $portalDraft->json('id');
+
+        // Assessment Clerk creates a normal counter draft
+        Sanctum::actingAs($this->clerk);
+        $counterDraft = $this->postJson('/api/applications', [
+            'asDraft' => true,
+            'taxpayerId' => $this->taxpayerB->id,
+            'property' => [
+                'titleType' => 'TCT',
+                'titleNumber' => 'TCT-COUNTER-DRAFT-001',
+                'propertyKind' => 'Land',
+                'landClassification' => 'Residential',
+                'totalArea' => 150,
+                'areaUnit' => 'sq.m',
+            ],
+            'location' => [
+                'street' => 'Burgos St.',
+                'barangay' => 'San Juan (Poblacion)',
+            ],
+        ])->assertCreated();
+        $counterDraftId = $counterDraft->json('id');
+
+        // Clerk application listings (all, Draft, combined) MUST show counter draft and NEVER the taxpayer portal draft
+        $allIds = collect($this->getJson('/api/applications')->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertContains($counterDraftId, $allIds);
+        $this->assertNotContains($portalDraftId, $allIds);
+
+        $draftIds = collect($this->getJson('/api/applications?status=Draft')->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertContains($counterDraftId, $draftIds);
+        $this->assertNotContains($portalDraftId, $draftIds);
+
+        // Clerk summary counts only the counter draft (draft = 1, total = 1)
+        $this->getJson('/api/applications/summary')
+            ->assertOk()
+            ->assertJsonPath('total', 1)
+            ->assertJsonPath('draft', 1);
+
+        // Clerk assessment workspace excludes the unsubmitted taxpayer portal draft
+        $assessmentAppIds = collect($this->getJson('/api/assessments')->assertOk()->json('data'))->pluck('application_id')->all();
+        $this->assertContains($counterDraftId, $assessmentAppIds);
+        $this->assertNotContains($portalDraftId, $assessmentAppIds);
+
+        // Direct staff access / mutation on the unsubmitted taxpayer portal draft is blocked (403)
+        $this->getJson("/api/applications/{$portalDraftId}")->assertForbidden();
+        $this->patchJson("/api/applications/{$portalDraftId}", ['remarks' => 'Should fail'])->assertForbidden();
+        $this->deleteJson("/api/applications/{$portalDraftId}")->assertForbidden();
+        $this->postJson("/api/applications/{$portalDraftId}/assessment/sync-from-registration")->assertForbidden();
+
+        // Once Taxpayer A uploads required documents and submits, it transitions to Pending_Intake and becomes visible to Clerk
+        Sanctum::actingAs($this->taxpayerUserA);
+        foreach (['Title', 'Survey Plan'] as $docType) {
+            $this->post("/api/portal/declarations/{$portalDraftId}/documents", [
+                'type' => $docType,
+                'file' => UploadedFile::fake()->create(strtolower(str_replace(' ', '_', $docType)).'.pdf', 100, 'application/pdf'),
+            ])->assertCreated();
+        }
+        $this->postJson("/api/portal/declarations/{$portalDraftId}/submit", ['attested' => true])
+            ->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
+
+        Sanctum::actingAs($this->clerk);
+        $pendingIds = collect($this->getJson('/api/applications?status=Pending_Intake')->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertContains($portalDraftId, $pendingIds);
+        $this->getJson("/api/applications/{$portalDraftId}")->assertOk();
+        $this->getJson('/api/applications/summary')
+            ->assertOk()
+            ->assertJsonPath('total', 2)
+            ->assertJsonPath('draft', 1)
+            ->assertJsonPath('pendingIntake', 1);
+    }
 }

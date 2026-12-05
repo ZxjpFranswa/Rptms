@@ -351,13 +351,13 @@ export function computeDocumentSummary(
   const requiredTypes = opts.requiredOverride?.length
     ? opts.requiredOverride
     : requiredDocumentTypesFor(
-        opts.titleType,
-        !!opts.taxExempt,
-        opts.isOwnerDeclarant ?? true,
-        opts.checklistVersion ?? 2,
-        opts.propertyKind ?? 'Land',
-        opts.buildingCount ?? 1,
-      )
+      opts.titleType,
+      !!opts.taxExempt,
+      opts.isOwnerDeclarant ?? true,
+      opts.checklistVersion ?? 2,
+      opts.propertyKind ?? 'Land',
+      opts.buildingCount ?? 1,
+    )
 
   let requiredSatisfied = 0
   let requiredPending = 0

@@ -35,6 +35,12 @@ class AssessmentWorkflowService
      */
     public function saveDraft(Application $application, array $payload, User $user): Assessment
     {
+        if ($application->isUnsubmittedTaxpayerDraft()) {
+            throw ValidationException::withMessages([
+                'application' => 'Unsubmitted Taxpayer Portal drafts cannot be assessed until formally submitted by the taxpayer.',
+            ]);
+        }
+
         if (! in_array($application->status, [
             ApplicationStatus::Draft,
             ApplicationStatus::PendingIntake,
@@ -185,6 +191,10 @@ class AssessmentWorkflowService
         User $actor,
         bool $forceSync = false,
     ): ?Assessment {
+        if ($application->isUnsubmittedTaxpayerDraft()) {
+            return null;
+        }
+
         if (! in_array($application->status, [
             ApplicationStatus::Draft,
             ApplicationStatus::PendingIntake,
