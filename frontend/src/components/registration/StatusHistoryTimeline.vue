@@ -69,7 +69,10 @@ const dotColor = (status: string) => {
   if (s === 'active') return 'bg-emerald-600'
   if (s === 'returned') return 'bg-amber-500'
   if (s === 'rejected') return 'bg-red-600'
+  if (s === 'pending_assessor_review') return 'bg-teal-600'
+  if (s === 'pending_intake') return 'bg-indigo-600'
   if (s === 'under_review') return 'bg-blue-600'
+  if (s === 'on_hold') return 'bg-purple-600'
   return 'bg-gray-400'
 }
 

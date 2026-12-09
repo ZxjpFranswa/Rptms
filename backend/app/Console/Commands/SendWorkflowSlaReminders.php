@@ -26,14 +26,15 @@ class SendWorkflowSlaReminders extends Command
 
         $todayStart = now()->startOfDay();
         $counts = [
+            'assessor_docs' => 0,
             'intake' => 0,
             'returned' => 0,
             'review' => 0,
         ];
 
-        // 1. Aging Pending_Intake online submissions -> alert Assessment Clerks
-        $agingIntake = Application::query()
-            ->where('status', ApplicationStatus::PendingIntake->value)
+        // 0. Aging Pending_Assessor_Review online submissions -> alert Municipal Assessors
+        $agingAssessorDocs = Application::query()
+            ->where('status', ApplicationStatus::PendingAssessorReview->value)
             ->where(function ($q) use ($intakeDays) {
                 $cutoff = now()->subDays($intakeDays);
                 $q->where('taxpayer_submitted_at', '<=', $cutoff)
@@ -43,8 +44,42 @@ class SendWorkflowSlaReminders extends Command
             })
             ->get();
 
+        foreach ($agingAssessorDocs as $app) {
+            $title = "SLA Reminder: Document Review Pending ({$app->intake_ref})";
+            if ($this->alreadyNotifiedToday($title)) {
+                continue;
+            }
+
+            $notifications->notifyRole(
+                UserRole::MunicipalAssessor,
+                $title,
+                "Taxpayer declaration {$app->intake_ref} ({$app->taxpayer_name}) has been awaiting Municipal Assessor document review for over {$intakeDays} day(s).",
+                'sla_reminder',
+                "/assessor/review/{$app->id}",
+            );
+            $counts['assessor_docs']++;
+        }
+
+        // 1. Aging Pending_Intake (Assessor-approved, awaiting Clerk encoding) -> alert Assessment Clerks
+        $agingIntake = Application::query()
+            ->where('status', ApplicationStatus::PendingIntake->value)
+            ->where(function ($q) use ($intakeDays) {
+                $cutoff = now()->subDays($intakeDays);
+                $q->where('docs_approved_at', '<=', $cutoff)
+                    ->orWhere(function ($sub) use ($cutoff) {
+                        $sub->whereNull('docs_approved_at')
+                            ->where(function ($sub2) use ($cutoff) {
+                                $sub2->where('taxpayer_submitted_at', '<=', $cutoff)
+                                    ->orWhere(function ($sub3) use ($cutoff) {
+                                        $sub3->whereNull('taxpayer_submitted_at')->where('updated_at', '<=', $cutoff);
+                                    });
+                            });
+                    });
+            })
+            ->get();
+
         foreach ($agingIntake as $app) {
-            $title = "SLA Reminder: Pending Intake ({$app->intake_ref})";
+            $title = "SLA Reminder: Encoding Pending ({$app->intake_ref})";
             if ($this->alreadyNotifiedToday($title)) {
                 continue;
             }
@@ -52,16 +87,19 @@ class SendWorkflowSlaReminders extends Command
             $notifications->notifyRole(
                 UserRole::AssessmentClerk,
                 $title,
-                "Online declaration {$app->intake_ref} ({$app->taxpayer_name}, {$app->barangay}) has been awaiting clerk intake for over {$intakeDays} day(s). Use 1-click Fast-Track or review deficiencies.",
+                "Assessor-approved declaration {$app->intake_ref} ({$app->taxpayer_name}) has been awaiting clerk encoding and appraisal for over {$intakeDays} day(s).",
                 'sla_reminder',
                 "/clerk/properties/{$app->id}",
             );
             $counts['intake']++;
         }
 
-        // 2. Aging Returned declarations -> remind Taxpayer (in-app + email)
+        // 2. Aging Returned declarations targeted at Taxpayer -> remind Taxpayer (in-app + email)
         $agingReturned = Application::query()
             ->where('status', ApplicationStatus::Returned->value)
+            ->where(function ($q) {
+                $q->whereNull('return_target')->orWhere('return_target', '!=', 'clerk');
+            })
             ->where('updated_at', '<=', now()->subDays($returnedDays))
             ->whereNotNull('taxpayer_id')
             ->get();
@@ -75,7 +113,7 @@ class SendWorkflowSlaReminders extends Command
             $notifications->notifyTaxpayer(
                 $app->taxpayer_id,
                 $title,
-                "Your returned property declaration {$app->intake_ref} ({$app->barangay}) has been waiting for corrections for over {$returnedDays} day(s). Please upload any flagged documents and resubmit.",
+                "Your returned property declaration {$app->intake_ref} has been waiting for corrections for over {$returnedDays} day(s). Please upload any flagged documents and resubmit.",
                 'sla_reminder',
                 "/taxpayer/declarations/{$app->id}",
             );
@@ -105,7 +143,8 @@ class SendWorkflowSlaReminders extends Command
         }
 
         $this->info(sprintf(
-            'SLA reminders dispatched: %d pending-intake, %d returned-taxpayer, %d under-review.',
+            'SLA reminders dispatched: %d pending-assessor-review, %d pending-intake, %d returned-taxpayer, %d under-review.',
+            $counts['assessor_docs'],
             $counts['intake'],
             $counts['returned'],
             $counts['review'],

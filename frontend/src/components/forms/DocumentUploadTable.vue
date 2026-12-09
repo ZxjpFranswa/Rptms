@@ -17,7 +17,7 @@
         Drop files here to assign to specific document slots, or drop/upload directly on any row
       </p>
       <p class="text-xs text-gray-600 dark:text-gray-400 mt-1">
-        PDF, JPG, PNG, or WEBP — max 10MB per file. Dropped files will prompt for exact slot assignment to prevent misfiling.
+        PDF, JPG, PNG, or WEBP — max 10MB per file (images auto-optimized before upload). Dropped files will prompt for exact slot assignment to prevent misfiling.
       </p>
     </div>
 

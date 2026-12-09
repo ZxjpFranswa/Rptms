@@ -12,7 +12,6 @@ use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -154,8 +153,8 @@ class TaxpayerVerificationService
                 ];
             });
         } catch (Throwable $e) {
-            if ($storedPath !== '' && Storage::disk('local')->exists($storedPath)) {
-                Storage::disk('local')->delete($storedPath);
+            if ($storedPath !== '' && $this->paths->documentsDisk()->exists($storedPath)) {
+                $this->paths->documentsDisk()->delete($storedPath);
             }
 
             throw $e;
@@ -263,8 +262,8 @@ class TaxpayerVerificationService
                 return $accountRequest->fresh($this->eagerRelations());
             });
         } catch (Throwable $e) {
-            if ($storedPath !== '' && Storage::disk('local')->exists($storedPath)) {
-                Storage::disk('local')->delete($storedPath);
+            if ($storedPath !== '' && $this->paths->documentsDisk()->exists($storedPath)) {
+                $this->paths->documentsDisk()->delete($storedPath);
             }
 
             throw $e;

@@ -1,10 +1,10 @@
 <template>
   <div class="p-4 sm:p-6">
     <!-- Loading Skeleton -->
-    <div v-if="loading" class="max-w-5xl mx-auto space-y-4 animate-pulse" aria-busy="true">
+    <div v-if="loading" class="max-w-7xl mx-auto space-y-4 animate-pulse" aria-busy="true">
       <div class="h-8 w-1/3 bg-gray-200 dark:bg-gray-700 rounded-lg" />
       <div class="h-24 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700" />
-      <div class="h-80 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700" />
+      <div class="h-96 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700" />
     </div>
 
     <!-- Error State -->
@@ -32,23 +32,35 @@
     </div>
 
     <!-- Review Workspace -->
-    <div v-else-if="property" class="max-w-5xl mx-auto space-y-6">
+    <div v-else-if="property" class="max-w-7xl mx-auto space-y-5">
       <!-- Top Header Card -->
       <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 sm:p-6">
         <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div>
+          <div class="space-y-1.5">
             <router-link
-              to="/assessor/applications"
+              :to="property.status === 'Active' ? '/assessor/property-registry' : '/assessor/applications'"
               class="text-sm font-medium text-primary-700 dark:text-primary-400 hover:underline"
             >
-              ← Back to Applications
+              {{ property.status === 'Active' ? '← Back to Property Registry' : '← Back to Applications' }}
             </router-link>
-            <div class="flex items-center gap-3 flex-wrap mt-2">
+            <div class="flex items-center gap-2.5 flex-wrap mt-1">
               <h2 class="text-2xl font-bold text-gray-900 dark:text-white font-mono">
                 {{ property.intakeRef }}
               </h2>
               <StatusBadge :status="property.status" size="md" />
               <StatusBadge :status="property.verificationStatus || 'Unverified'" />
+              <span
+                v-if="property.submissionChannel === 'taxpayer_portal'"
+                class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-teal-800 dark:bg-teal-900/40 dark:text-teal-200 border border-teal-200 dark:border-teal-800"
+              >
+                Online Taxpayer Portal
+              </span>
+              <span
+                v-if="property.docsApprovedAt"
+                class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800"
+              >
+                ✓ Docs Pre-Approved{{ property.docsApprovedByName ? ` by ${property.docsApprovedByName}` : '' }}
+              </span>
               <span
                 v-if="property.propertyRecord"
                 class="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200"
@@ -62,15 +74,19 @@
                 TD: {{ property.assessmentSummary.tdNumber }}
               </span>
             </div>
-            <p class="text-sm text-gray-600 dark:text-gray-400 mt-1">
-              {{ property.taxpayerName }} · {{ property.property?.propertyKind || 'Land' }} ({{ property.propertyType }}) · Brgy. {{ property.barangay || 'Missing' }}
+            <p class="text-sm text-gray-600 dark:text-gray-400">
+              <strong class="text-gray-900 dark:text-white">{{ property.taxpayerName }}</strong>
+              · {{ property.property?.titleType || 'Property' }} · {{ property.property?.propertyKind || 'Land' }}
+              <template v-if="!isStage1DocReview">
+                ({{ property.propertyType }}) · Brgy. {{ property.barangay || 'Missing' }}
+              </template>
               <template v-if="property.assessmentSummary">
                 · AV: <strong class="font-mono text-emerald-700 dark:text-emerald-400">{{ peso(property.assessmentSummary.totalAssessedValue) }}</strong>
               </template>
             </p>
           </div>
 
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-2 flex-shrink-0">
             <button
               v-if="property.status === 'Returned' || property.status === 'Rejected'"
               type="button"
@@ -79,6 +95,14 @@
             >
               <PrinterIcon class="w-4 h-4" />
               {{ property.status === 'Rejected' ? 'Print Rejection Notice' : 'Print Deficiency Notice' }}
+            </button>
+            <button
+              v-if="property.status === 'Under_Review' || property.status === 'On_Hold'"
+              type="button"
+              class="px-3.5 py-2 text-sm font-semibold text-white bg-primary-700 hover:bg-primary-800 rounded-lg transition"
+              @click="activeTab = 4"
+            >
+              Jump to Decision →
             </button>
             <router-link
               v-if="property.status === 'Active'"
@@ -89,6 +113,30 @@
             </router-link>
           </div>
         </div>
+      </div>
+
+      <!-- Stage 1 Taxpayer Document Pre-Review Banner -->
+      <div
+        v-if="isStage1DocReview"
+        class="p-4 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-300 dark:border-teal-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
+        <div class="space-y-0.5">
+          <p class="text-sm font-bold text-teal-950 dark:text-teal-200 flex items-center gap-2">
+            <DocumentCheckIcon class="w-5 h-5 text-teal-700 dark:text-teal-300 flex-shrink-0" />
+            <span>Stage 1 — Taxpayer Document Pre-Review</span>
+          </p>
+          <p class="text-xs text-teal-900 dark:text-teal-100">
+            Submitted directly from the Taxpayer Portal. Inspect the uploaded supporting documents side-by-side, then
+            <strong>Approve for Clerk Encoding</strong>, <strong>Return to Taxpayer</strong> for replacement scans, or <strong>Reject</strong> below.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg whitespace-nowrap self-start sm:self-center transition"
+          @click="scrollToStage1Decision"
+        >
+          Make Decision ↓
+        </button>
       </div>
 
       <!-- On-Hold Banner -->
@@ -114,9 +162,9 @@
         </button>
       </div>
 
-      <!-- Duplicate Conflict Warning Banner -->
+      <!-- Duplicate Conflict Warning Banner (Stage 2 / Encoded Records) -->
       <div
-        v-if="duplicateCheck && duplicateCheck.matches.length > 0"
+        v-if="!isStage1DocReview && duplicateCheck && duplicateCheck.matches.length > 0"
         role="alert"
         :class="[
           'p-4 rounded-xl border text-sm space-y-1.5',
@@ -135,225 +183,677 @@
         </ul>
       </div>
 
-      <!-- Main Tabbed Review Panel -->
-      <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
+      <!-- ====================================================================== -->
+      <!-- STAGE 1 WORKSPACE: TAXPAYER DOCUMENT PRE-REVIEW                        -->
+      <!-- ====================================================================== -->
+      <template v-if="isStage1DocReview">
+        <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
+          <div
+            role="tablist"
+            aria-label="Taxpayer document review sections"
+            class="flex border-b border-gray-200 dark:border-gray-700 overflow-x-auto"
+          >
+            <button
+              v-for="(tab, index) in stage1Tabs"
+              :key="tab"
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === index"
+              :class="[
+                'px-5 py-3.5 text-sm font-semibold transition border-b-2 whitespace-nowrap',
+                activeTab === index
+                  ? 'text-teal-700 dark:text-teal-400 border-teal-700 dark:border-teal-400'
+                  : 'text-gray-600 dark:text-gray-400 border-transparent hover:text-gray-900 dark:hover:text-white',
+              ]"
+              @click="activeTab = index"
+            >
+              {{ tab }}
+            </button>
+          </div>
+
+          <div class="p-5 sm:p-6">
+            <!-- Stage 1 Tab 0: Side-by-Side Documents & Cross-Check -->
+            <div v-if="activeTab === 0" class="space-y-5">
+              <!-- Compact Owner & Declaration Snapshot Strip -->
+              <div class="p-4 rounded-xl bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                <div>
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Declared Owner</span>
+                  <strong class="text-gray-900 dark:text-white">{{ property.taxpayerName }}</strong>
+                </div>
+                <div>
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Owner Type / TIN</span>
+                  <span class="text-gray-800 dark:text-gray-200 font-medium">
+                    {{ property.taxpayer?.ownerType || 'Individual' }} · {{ property.taxpayer?.tin || 'No TIN' }}
+                  </span>
+                </div>
+                <div>
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Title Type</span>
+                  <strong class="text-gray-900 dark:text-white">{{ property.property?.titleType || '—' }}</strong>
+                </div>
+                <div>
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Property Kind</span>
+                  <span class="text-gray-800 dark:text-gray-200 font-medium">
+                    {{ property.property?.propertyKind || 'Land' }}
+                    <template v-if="effectiveBuildingCount > 0"> ({{ effectiveBuildingCount }} bldg{{ effectiveBuildingCount === 1 ? '' : 's' }})</template>
+                  </span>
+                </div>
+                <div>
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Plants / Trees</span>
+                  <span class="text-gray-800 dark:text-gray-200 font-medium">
+                    {{ effectivePlantsTreesCount > 0 ? `${effectivePlantsTreesCount} declared` : 'None' }}
+                  </span>
+                </div>
+                <div>
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Filing Mode</span>
+                  <span class="text-gray-800 dark:text-gray-200 font-medium">
+                    {{ (property.isOwnerDeclarant ?? true) ? 'Owner Personally' : `${property.declarantCapacity || 'Rep.'}: ${property.declarantName || '—'}` }}
+                  </span>
+                </div>
+              </div>
+
+              <!-- Split-Screen Document Checklist (Left) + Inline Viewer (Right) -->
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <div class="lg:col-span-5 space-y-3">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <h3 class="text-sm font-bold text-gray-900 dark:text-white">
+                        Submitted Documents ({{ uploadedDocCount }} uploaded)
+                      </h3>
+                      <p class="text-[11px] text-gray-500 dark:text-gray-400">
+                        Click a document to preview it on the right. Flag unclear scans before returning.
+                      </p>
+                    </div>
+                    <button
+                      v-if="unverifiedUploadedCount > 0"
+                      type="button"
+                      :disabled="verifyingAll"
+                      class="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg transition"
+                      @click="handleVerifyAllUploaded"
+                    >
+                      {{ verifyingAll ? 'Verifying...' : `✓ Verify All (${unverifiedUploadedCount})` }}
+                    </button>
+                  </div>
+
+                  <div class="space-y-2.5">
+                    <div
+                      v-for="doc in visibleDocuments"
+                      :key="doc.type"
+                      class="rounded-xl transition cursor-pointer"
+                      :class="
+                        selectedDocType === doc.type
+                          ? 'ring-2 ring-teal-600 dark:ring-teal-400 ring-offset-1 dark:ring-offset-gray-800'
+                          : ''
+                      "
+                      @click="selectPreviewDocument(doc)"
+                    >
+                      <DocumentRow
+                        :document="doc"
+                        :title-type="property.property?.titleType"
+                        :building-count="effectiveBuildingCount"
+                        :plants-trees-count="effectivePlantsTreesCount"
+                        :required="requiredList.includes(doc.type)"
+                        :show-verify="true"
+                        reject-label="Flag"
+                        :busy="verifyingDocType === doc.type"
+                        @view="selectPreviewDocument"
+                        @verify="verifyDocument"
+                        @reject="openRejectDocModal"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="lg:col-span-7 lg:sticky lg:top-4">
+                  <InlineDocumentPreview
+                    :document="selectedPreviewDoc"
+                    :display-title="selectedPreviewDocTitle"
+                    :show-actions="true"
+                    reject-label="Flag"
+                    :busy="!!selectedPreviewDoc && verifyingDocType === selectedPreviewDoc.type"
+                    @expand="onViewDocument"
+                    @verify="verifyDocument"
+                    @reject="openRejectDocModal"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Stage 1 Tab 1: Owner & Declaration Details -->
+            <div v-if="activeTab === 1" class="space-y-6">
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <section class="p-5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/40 dark:bg-gray-900/30 space-y-4">
+                  <h3 class="text-sm font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
+                    Registered Owner &amp; Declarant
+                  </h3>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <InfoField label="Owner Type" :value="property.taxpayer?.ownerType || 'Individual'" />
+                    <InfoField label="Declared Owner Name" :value="property.taxpayerName" missing />
+                    <InfoField label="TIN" :value="property.taxpayer?.tin" />
+                    <InfoField label="Contact Number" :value="property.taxpayer?.contact" missing />
+                    <InfoField label="Email Address" :value="property.taxpayer?.email" />
+                    <InfoField label="Mailing Address" :value="property.taxpayer?.address" colspan missing />
+                  </div>
+                  <div class="pt-3 border-t border-gray-200 dark:border-gray-700 space-y-3">
+                    <h4 class="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                      Declarant / Person Filing
+                    </h4>
+                    <p v-if="property.isOwnerDeclarant ?? !property.declarantName" class="text-sm text-gray-700 dark:text-gray-300">
+                      Declared personally by the verified registered owner.
+                    </p>
+                    <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <InfoField label="Declarant Capacity" :value="property.declarantCapacity" missing />
+                      <InfoField label="Declarant Full Name" :value="property.declarantName || property.representativeName" missing />
+                      <InfoField label="Declarant Contact" :value="property.declarantContact || property.representativeContact" missing />
+                      <InfoField label="Declarant Address" :value="property.declarantAddress" missing />
+                    </div>
+                  </div>
+                </section>
+
+                <section class="p-5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/40 dark:bg-gray-900/30 space-y-4">
+                  <h3 class="text-sm font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
+                    Taxpayer Declaration Type (Pre-Encoding)
+                  </h3>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <InfoField label="Ownership / Title Type" :value="property.property?.titleType" missing />
+                    <InfoField label="Property Kind" :value="property.property?.propertyKind || 'Land'" />
+                    <InfoField
+                      label="Declared Buildings"
+                      :value="effectiveBuildingCount > 0 ? `${effectiveBuildingCount} building(s)` : 'None'"
+                    />
+                    <InfoField
+                      label="Declared Plants / Trees"
+                      :value="effectivePlantsTreesCount > 0 ? `${effectivePlantsTreesCount} species / group(s)` : 'None'"
+                    />
+                    <InfoField
+                      label="Submitted Online At"
+                      :value="formatDateTime(property.taxpayerSubmittedAt || property.submittedAt)"
+                    />
+                    <InfoField
+                      label="Tax Exemption Claim"
+                      :value="property.taxExempt ? 'Claimed (Pending Verification)' : 'None (Standard Taxable)'"
+                    />
+                    <InfoField
+                      v-if="property.taxExempt"
+                      label="Exemption Legal Basis & Notes"
+                      :value="property.exemptionNotes"
+                      colspan
+                      missing
+                    />
+                  </div>
+                  <p class="text-xs text-gray-500 dark:text-gray-400 pt-2 border-t border-gray-200 dark:border-gray-700">
+                    Detailed parcel specifications (BLGF PIN, title number, barangay, lot area, boundaries, buildings, and appraisal) will be encoded by the <strong>Assessment Clerk</strong> once you approve these documents.
+                  </p>
+                </section>
+              </div>
+            </div>
+
+            <!-- Stage 1 Tab 2: History & Audit -->
+            <div v-if="activeTab === 2" class="space-y-6">
+              <div class="space-y-4">
+                <h3 class="text-lg font-bold text-gray-900 dark:text-white">Decision &amp; Status History</h3>
+                <StatusHistoryTimeline :items="property.statusHistory" />
+              </div>
+
+              <div class="pt-5 border-t border-gray-200 dark:border-gray-700 space-y-3">
+                <h4 class="text-sm font-bold text-gray-900 dark:text-white">Field &amp; Document Audit Trail</h4>
+                <div v-if="auditLoading" class="text-xs text-gray-500">Loading audit trail…</div>
+                <div v-else-if="auditEntries.length === 0" class="text-xs text-gray-500">No audit entries recorded yet.</div>
+                <div v-else class="space-y-2.5">
+                  <div
+                    v-for="entry in auditEntries"
+                    :key="entry.id"
+                    class="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 text-xs space-y-2"
+                  >
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <span class="font-bold text-gray-900 dark:text-white">{{ entry.action }}</span>
+                      <span class="text-gray-500 dark:text-gray-400">{{ formatDateTime(entry.timestamp) }}</span>
+                    </div>
+                    <p class="text-gray-600 dark:text-gray-400 break-words">
+                      By <strong class="text-gray-800 dark:text-gray-200">{{ entry.user }}</strong>
+                      <span v-if="entry.userRole"> ({{ entry.userRole }})</span>
+                      <template v-if="entry.newValue"> · {{ formatAuditSummaryText(entry.newValue) }}</template>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Stage 1 Municipal Assessor Decision Card (Always Accessible Below) -->
+        <section
+          ref="stage1DecisionRef"
+          class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 sm:p-6 space-y-5"
+        >
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+                Municipal Assessor Document Decision
+              </h3>
+              <p class="text-xs text-gray-600 dark:text-gray-400">
+                Approve these documents to route this filing to the Assessment Clerk for encoding &amp; appraisal, Return to the taxpayer for corrections, or Reject permanently.
+              </p>
+            </div>
+          </div>
+
+          <!-- Stage 1 Pre-Check Strip -->
+          <div class="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-semibold">
+            <div :class="missingRequiredDocs.length === 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'">
+              {{ missingRequiredDocs.length === 0 ? `✓ All ${requiredList.length} required document(s) uploaded` : `✗ Missing required: ${missingRequiredDocs.join(', ')}` }}
+            </div>
+            <div :class="rejectedDocs.length === 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'">
+              {{ rejectedDocs.length === 0 ? '✓ Zero flagged / rejected documents' : `✗ Flagged docs: ${rejectedDocs.map((d) => d.type).join(', ')}` }}
+            </div>
+            <div class="text-teal-700 dark:text-teal-300">
+              ✓ Approving automatically marks uploaded docs Verified
+            </div>
+          </div>
+
+          <!-- Remarks -->
+          <div>
+            <label
+              for="stage1-decision-remarks"
+              class="block text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1.5"
+            >
+              Assessor Remarks
+              <span v-if="stage1Decision.action === 'return' || stage1Decision.action === 'reject'" class="text-red-600">*</span>
+            </label>
+            <textarea
+              id="stage1-decision-remarks"
+              v-model="stage1Decision.remarks"
+              placeholder="Optional encoding notes for the Clerk (if approving), or specific deficiencies / rejection reason (required if returning or rejecting)..."
+              class="w-full px-4 py-3 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600"
+              rows="3"
+            />
+          </div>
+
+          <!-- 3 Stage 1 Action Buttons -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <button
+              type="button"
+              :class="[
+                'px-4 py-3 text-sm font-semibold rounded-lg transition border-2',
+                stage1Decision.action === 'approve_docs'
+                  ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm'
+                  : 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100',
+              ]"
+              @click="stage1Decision.action = 'approve_docs'"
+            >
+              ✓ Approve for Clerk Encoding
+            </button>
+            <button
+              type="button"
+              :class="[
+                'px-4 py-3 text-sm font-semibold rounded-lg transition border-2',
+                stage1Decision.action === 'return'
+                  ? 'bg-amber-600 text-white border-amber-700 shadow-sm'
+                  : 'bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 border-amber-200 dark:border-amber-800 hover:bg-amber-100',
+              ]"
+              @click="stage1Decision.action = 'return'"
+            >
+              ↩ Return to Taxpayer
+            </button>
+            <button
+              type="button"
+              :class="[
+                'px-4 py-3 text-sm font-semibold rounded-lg transition border-2',
+                stage1Decision.action === 'reject'
+                  ? 'bg-red-600 text-white border-red-700 shadow-sm'
+                  : 'bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-200 border-red-200 dark:border-red-800 hover:bg-red-100',
+              ]"
+              @click="stage1Decision.action = 'reject'"
+            >
+              ✕ Reject Submission
+            </button>
+          </div>
+
+          <!-- Stage 1 Confirmation Panels -->
+          <div
+            v-if="stage1Decision.action === 'approve_docs'"
+            class="p-4 bg-emerald-50 dark:bg-emerald-950/30 rounded-xl border border-emerald-200 dark:border-emerald-800 space-y-3"
+          >
+            <p v-if="!canApproveStage1Docs" class="text-xs font-semibold text-red-700 dark:text-red-300">
+              Cannot approve for encoding while required documents are missing or any document is flagged/rejected.
+            </p>
+            <p class="text-sm text-emerald-900 dark:text-emerald-200">
+              Approving verifies the submitted documents and forwards this declaration directly to the <strong>Assessment Clerk</strong> for property encoding, BLGF PIN assignment, and appraisal.
+            </p>
+            <button
+              type="button"
+              :disabled="!canApproveStage1Docs || submittingDecision"
+              class="w-full px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition"
+              @click="confirmStage1Decision"
+            >
+              {{ submittingDecision ? 'Approving & Forwarding to Clerk...' : 'Confirm Approve & Forward to Assessment Clerk' }}
+            </button>
+          </div>
+
+          <div
+            v-if="stage1Decision.action === 'return'"
+            class="p-4 bg-amber-50 dark:bg-amber-950/30 rounded-xl border border-amber-200 dark:border-amber-800 space-y-3"
+          >
+            <p class="text-sm text-amber-900 dark:text-amber-200">
+              Returns this submission directly to the <strong>Taxpayer</strong> with your remarks above and generates a Deficiency Notice. When the taxpayer uploads replacement files and resubmits, it returns directly to your queue.
+            </p>
+            <button
+              type="button"
+              :disabled="stage1Decision.remarks.trim().length < 3 || submittingDecision"
+              class="w-full px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition"
+              @click="confirmStage1Decision"
+            >
+              {{ submittingDecision ? 'Returning to Taxpayer...' : 'Confirm Return to Taxpayer' }}
+            </button>
+          </div>
+
+          <div
+            v-if="stage1Decision.action === 'reject'"
+            class="p-4 bg-red-50 dark:bg-red-950/30 rounded-xl border border-red-200 dark:border-red-800 space-y-3"
+          >
+            <p class="text-sm text-red-900 dark:text-red-200">
+              Permanently closes this submission as <strong>Rejected</strong>, notifies the taxpayer with your reason above, and archives a Rejection Notice. It will not enter the Assessment Clerk queue.
+            </p>
+            <button
+              type="button"
+              :disabled="stage1Decision.remarks.trim().length < 3 || submittingDecision"
+              class="w-full px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition"
+              @click="confirmStage1Decision"
+            >
+              {{ submittingDecision ? 'Rejecting Submission...' : 'Confirm Reject Submission' }}
+            </button>
+          </div>
+        </section>
+      </template>
+
+      <!-- ====================================================================== -->
+      <!-- STAGE 2 WORKSPACE: REDESIGNED 5-TAB ENCODED PACKET & FINAL TD REVIEW   -->
+      <!-- ====================================================================== -->
+      <div
+        v-else
+        class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden"
+      >
         <div
           role="tablist"
           aria-label="Registration review sections"
           class="flex border-b border-gray-200 dark:border-gray-700 overflow-x-auto"
         >
           <button
-            v-for="(tab, index) in tabs"
-            :key="tab"
+            v-for="(tab, index) in stage2Tabs"
+            :key="tab.key"
             type="button"
             role="tab"
             :aria-selected="activeTab === index"
             :class="[
-              'px-5 py-3.5 text-sm font-semibold transition border-b-2 whitespace-nowrap',
+              'px-5 py-3.5 text-sm font-semibold transition border-b-2 whitespace-nowrap flex items-center gap-2',
               activeTab === index
                 ? 'text-primary-700 dark:text-primary-400 border-primary-700 dark:border-primary-400'
                 : 'text-gray-600 dark:text-gray-400 border-transparent hover:text-gray-900 dark:hover:text-white',
             ]"
             @click="activeTab = index"
           >
-            {{ tab }}
+            <span>{{ tab.label }}</span>
+            <span
+              v-if="tab.badge"
+              class="px-1.5 py-0.5 rounded-full text-[10px] font-bold"
+              :class="tab.badgeClass"
+            >
+              {{ tab.badge }}
+            </span>
           </button>
         </div>
 
-        <div class="p-5 sm:p-8">
-          <!-- Tab 0: Owner & Declarant -->
+        <div class="p-5 sm:p-7">
+          <!-- Tab 0: Consolidated Overview (Owner, Property, Location, Technical & Photos) -->
           <div v-if="activeTab === 0" class="space-y-6">
-            <h3 class="text-lg font-bold text-gray-900 dark:text-white">Owner &amp; Declarant Information</h3>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <InfoField label="Owner Type" :value="property.taxpayer?.ownerType || 'Individual'" />
-              <InfoField label="Declared Owner Name" :value="property.taxpayerName" missing />
-              <InfoField label="TIN" :value="property.taxpayer?.tin" />
-              <InfoField label="Contact Number" :value="property.taxpayer?.contact" missing />
-              <InfoField label="Email Address" :value="property.taxpayer?.email" />
-              <InfoField label="Mailing Address" :value="property.taxpayer?.address" colspan missing />
-            </div>
-
-            <div class="pt-4 border-t border-gray-200 dark:border-gray-700 space-y-3">
-              <h4 class="text-xs font-bold uppercase tracking-wide text-gray-600 dark:text-gray-400">
-                Declarant / Person Filing
-              </h4>
-              <p v-if="property.isOwnerDeclarant ?? !property.declarantName" class="text-sm text-gray-700 dark:text-gray-300">
-                Declared personally by the registered owner.
-              </p>
-              <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <InfoField label="Declarant Capacity" :value="property.declarantCapacity" missing />
-                <InfoField label="Declarant Full Name" :value="property.declarantName || property.representativeName" missing />
-                <InfoField label="Declarant Contact" :value="property.declarantContact || property.representativeContact" missing />
-                <InfoField label="Declarant Address" :value="property.declarantAddress" missing />
+            <!-- Quick Review Strip -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40">
+                <p class="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Assigned BLGF PIN</p>
+                <p class="text-sm font-mono font-bold text-gray-900 dark:text-white mt-0.5">
+                  {{ property.property?.pin || 'Not assigned' }}
+                </p>
               </div>
-              <p class="text-xs text-gray-500 dark:text-gray-400">
-                Pre-Registration Record Search Confirmed:
-                <strong>{{ property.priorRecordSearchConfirmed ? 'Yes' : 'Not attested' }}</strong>
-              </p>
-            </div>
-          </div>
-
-          <!-- Tab 1: Property & Legal Info -->
-          <div v-if="activeTab === 1" class="space-y-6">
-            <h3 class="text-lg font-bold text-gray-900 dark:text-white">Property &amp; Legal Information</h3>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <InfoField label="PIN" :value="property.property?.pin" />
-              <InfoField label="ARP / Previous TD Number" :value="property.property?.arpNumber" />
-              <InfoField label="Property Kind" :value="property.property?.propertyKind || 'Land'" />
-              <InfoField label="Ownership / Title Type" :value="property.property?.titleType" />
-              <InfoField label="Title / Patent Number" :value="property.property?.titleNumber" />
-              <InfoField label="Title Issuance Date" :value="property.property?.titleDate" />
-              <InfoField label="Survey / Plan Number" :value="property.property?.surveyNumber" />
-              <InfoField label="Cadastral Lot No." :value="property.property?.cadastralLotNo" />
-              <InfoField label="Block No." :value="property.property?.blockNo" />
-              <InfoField label="Declared Classification" :value="property.property?.landClassification || property.propertyType" missing />
-              <InfoField label="Declared Actual Use" :value="property.property?.actualUse || 'To be determined in Assessment'" />
-              <InfoField label="Total Area" :value="areaDisplay" missing />
-              <InfoField
-                label="Exemption Claim"
-                :value="property.taxExempt ? `${(property.exemptionClaimStatus || 'Pending_Review').replace(/_/g, ' ')} — Official Taxability remains Taxable until Assessment` : 'None (Taxable)'"
-              />
-              <InfoField
-                v-if="property.taxExempt"
-                label="Statutory Exemption Basis / Notes"
-                :value="property.exemptionNotes"
-                colspan
-                missing
-              />
-            </div>
-          </div>
-
-          <!-- Tab 2: Property Location -->
-          <div v-if="activeTab === 2" class="space-y-6">
-            <h3 class="text-lg font-bold text-gray-900 dark:text-white">Property Location</h3>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <InfoField label="Street Address" :value="property.location?.street" />
-              <InfoField label="Sitio / Purok" :value="property.location?.sitioPurok" />
-              <InfoField label="Barangay" :value="property.location?.barangay || property.barangay" missing />
-              <InfoField label="Municipality" :value="property.location?.municipality" missing />
-              <InfoField label="Province" :value="property.location?.province" missing />
-              <InfoField label="ZIP Code" :value="property.location?.zip" />
-            </div>
-          </div>
-
-          <!-- Tab 3: Technical Data, Mapping & Site Photos -->
-          <div v-if="activeTab === 3" class="space-y-6">
-            <h3 class="text-lg font-bold text-gray-900 dark:text-white">Technical Description, Mapping &amp; Site Photos</h3>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <InfoField label="North Boundary" :value="property.technical?.northBoundary" />
-              <InfoField label="South Boundary" :value="property.technical?.southBoundary" />
-              <InfoField label="East Boundary" :value="property.technical?.eastBoundary" />
-              <InfoField label="West Boundary" :value="property.technical?.westBoundary" />
-              <InfoField label="PIN Status" :value="property.technical?.pinStatus || 'Pending'" />
-              <InfoField label="Tax Map / Section Ref" :value="property.technical?.mappingReference" />
-              <InfoField label="Ocular Inspection Date" :value="property.technical?.ocularInspectionDate" />
-              <InfoField label="Boundaries Verified" :value="property.technical?.boundariesVerified ? 'Yes' : 'No'" />
-              <InfoField label="Technical Verification Notes" :value="property.technical?.technicalVerificationNotes" colspan />
-            </div>
-
-            <div
-              v-if="property.property?.propertyKind === 'Land with Improvements'"
-              class="pt-5 border-t border-gray-200 dark:border-gray-700 space-y-3"
-            >
-              <h4 class="text-xs font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
-                Building / Improvement Information
-                <template v-if="property.technical?.buildings?.length">
-                  ({{ property.technical.buildings.length }})
-                </template>
-              </h4>
-              <div v-if="property.technical?.buildings?.length" class="space-y-3">
-                <div
-                  v-for="(bldg, bIdx) in property.technical.buildings"
-                  :key="bIdx"
-                  class="p-4 rounded-xl border border-purple-200 dark:border-purple-800/70 bg-purple-50/30 dark:bg-purple-950/20 space-y-3"
+              <div class="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40">
+                <p class="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Title &amp; Lot Area</p>
+                <p class="text-sm font-bold text-gray-900 dark:text-white mt-0.5">
+                  {{ property.property?.titleType || '—' }} · {{ areaDisplay || '—' }}
+                </p>
+              </div>
+              <div class="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40">
+                <p class="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Documents</p>
+                <p
+                  class="text-sm font-bold mt-0.5"
+                  :class="unverifiedRequired.length === 0 && rejectedDocs.length === 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'"
                 >
-                  <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200">
-                    BUILDING #{{ bIdx + 1 }}
+                  {{ verifiedRequiredCount }}/{{ requiredList.length }} Required Verified
+                </p>
+              </div>
+              <div class="p-3.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40">
+                <p class="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Assessed Value</p>
+                <p class="text-sm font-mono font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
+                  {{ property.assessmentSummary ? peso(property.assessmentSummary.totalAssessedValue) : 'Pending Appraisal' }}
+                </p>
+              </div>
+            </div>
+
+            <!-- Card 1 & 2 Grid: Owner & Declarant + Property & Legal -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <!-- Owner & Declarant Card -->
+              <section class="p-5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/80 space-y-4">
+                <div class="flex items-center justify-between gap-2 pb-2 border-b border-gray-100 dark:border-gray-700">
+                  <h3 class="text-sm font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
+                    1. Owner &amp; Declarant Information
+                  </h3>
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                    :class="property.priorRecordSearchConfirmed ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'"
+                  >
+                    {{ property.priorRecordSearchConfirmed ? '✓ Prior Check Confirmed' : 'Prior Check Unattested' }}
                   </span>
-                  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    <InfoField label="Classification" :value="bldg.classification || property.property?.landClassification" />
-                    <InfoField label="Actual Use" :value="bldg.actualUse || property.property?.actualUse" />
-                    <InfoField label="Structural Type" :value="bldg.structuralType" />
-                    <InfoField
-                      label="Total Floor Area (all storeys)"
-                      :value="bldg.buildingArea ? `${bldg.buildingArea} sq.m` : ''"
-                    />
-                    <InfoField label="Number of Storeys" :value="bldg.floors != null && bldg.floors !== '' ? String(bldg.floors) : ''" />
-                    <InfoField
-                      label="Year Built"
-                      :value="
-                        bldg.yearBuilt
-                          ? `${bldg.yearBuilt} (Age: ${Math.max(0, new Date().getFullYear() - Number(bldg.yearBuilt))} yr${Math.max(0, new Date().getFullYear() - Number(bldg.yearBuilt)) === 1 ? '' : 's'})`
-                          : ''
-                      "
-                    />
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <InfoField label="Owner Type" :value="property.taxpayer?.ownerType || 'Individual'" />
+                  <InfoField label="Declared Owner Name" :value="property.taxpayerName" missing />
+                  <InfoField label="TIN" :value="property.taxpayer?.tin" />
+                  <InfoField label="Contact Number" :value="property.taxpayer?.contact" missing />
+                  <InfoField label="Email Address" :value="property.taxpayer?.email" />
+                  <InfoField label="Mailing Address" :value="property.taxpayer?.address" colspan missing />
+                </div>
+
+                <div class="pt-3 border-t border-gray-100 dark:border-gray-700 space-y-2.5">
+                  <h4 class="text-[11px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                    Declarant / Person Filing
+                  </h4>
+                  <p v-if="property.isOwnerDeclarant ?? !property.declarantName" class="text-xs text-gray-700 dark:text-gray-300">
+                    Declared personally by the registered owner.
+                  </p>
+                  <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <InfoField label="Declarant Capacity" :value="property.declarantCapacity" missing />
+                    <InfoField label="Declarant Full Name" :value="property.declarantName || property.representativeName" missing />
+                    <InfoField label="Declarant Contact" :value="property.declarantContact || property.representativeContact" missing />
+                    <InfoField label="Declarant Address" :value="property.declarantAddress" missing />
                   </div>
                 </div>
-              </div>
-              <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                <InfoField label="Classification" :value="property.technical?.buildingClassification || property.property?.landClassification" />
-                <InfoField label="Actual Use" :value="property.technical?.buildingActualUse || property.property?.actualUse" />
-                <InfoField label="Structural Type" :value="property.technical?.buildingType" />
-                <InfoField
-                  label="Total Floor Area (all storeys)"
-                  :value="property.technical?.buildingArea ? `${property.technical.buildingArea} sq.m` : ''"
-                />
-                <InfoField label="Number of Storeys" :value="property.technical?.floors" />
-                <InfoField
-                  label="Year Built"
-                  :value="
-                    property.technical?.yearBuilt
-                      ? `${property.technical.yearBuilt} (Age: ${Math.max(0, new Date().getFullYear() - Number(property.technical.yearBuilt))} yr${Math.max(0, new Date().getFullYear() - Number(property.technical.yearBuilt)) === 1 ? '' : 's'})`
-                      : ''
-                  "
-                />
-              </div>
+              </section>
+
+              <!-- Property & Legal Card -->
+              <section class="p-5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/80 space-y-4">
+                <div class="flex items-center justify-between gap-2 pb-2 border-b border-gray-100 dark:border-gray-700">
+                  <h3 class="text-sm font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400">
+                    2. Property &amp; Legal Details
+                  </h3>
+                  <button
+                    type="button"
+                    class="text-xs font-semibold text-primary-700 dark:text-primary-400 hover:underline"
+                    @click="activeTab = 1"
+                  >
+                    Verify vs. Documents →
+                  </button>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <InfoField label="BLGF PIN" :value="property.property?.pin" missing />
+                  <InfoField label="ARP / Previous TD Number" :value="property.property?.arpNumber" />
+                  <InfoField label="Ownership / Title Type" :value="property.property?.titleType" />
+                  <InfoField label="Title / Patent Number" :value="property.property?.titleNumber" />
+                  <InfoField label="Title Issuance Date" :value="property.property?.titleDate" />
+                  <InfoField label="Property Kind" :value="property.property?.propertyKind || 'Land'" />
+                  <InfoField label="Declared Classification" :value="property.property?.landClassification || property.propertyType" missing />
+                  <InfoField label="Total Area" :value="areaDisplay" missing />
+                  <InfoField label="Survey / Plan Number" :value="property.property?.surveyNumber" />
+                  <InfoField
+                    label="Cadastral Lot / Block"
+                    :value="[property.property?.cadastralLotNo ? `Lot ${property.property.cadastralLotNo}` : '', property.property?.blockNo ? `Block ${property.property.blockNo}` : ''].filter(Boolean).join(', ')"
+                  />
+                  <InfoField
+                    label="Exemption Claim"
+                    :value="property.taxExempt ? `${(property.exemptionClaimStatus || 'Pending_Review').replace(/_/g, ' ')} — Official Taxability remains Taxable until Assessment` : 'None (Taxable)'"
+                    colspan
+                  />
+                  <InfoField
+                    v-if="property.taxExempt"
+                    label="Statutory Exemption Basis / Notes"
+                    :value="property.exemptionNotes"
+                    colspan
+                    missing
+                  />
+                </div>
+              </section>
             </div>
 
-            <div
-              v-if="property.technical?.plantsTrees?.length"
-              class="pt-5 border-t border-gray-200 dark:border-gray-700 space-y-3"
+            <!-- Card 3: Location, Boundaries & Field Verification -->
+            <section class="p-5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/80 space-y-5">
+              <h3 class="text-sm font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400 pb-2 border-b border-gray-100 dark:border-gray-700">
+                3. Location, Adjoining Boundaries &amp; Field Verification
+              </h3>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <InfoField label="Barangay" :value="property.location?.barangay || property.barangay" missing />
+                <InfoField label="Street Address" :value="property.location?.street" />
+                <InfoField label="Sitio / Purok" :value="property.location?.sitioPurok" />
+                <InfoField
+                  label="Municipality / Province"
+                  :value="[property.location?.municipality, property.location?.province, property.location?.zip].filter(Boolean).join(', ')"
+                />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 rounded-xl bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700">
+                <InfoField label="North Boundary" :value="property.technical?.northBoundary" />
+                <InfoField label="South Boundary" :value="property.technical?.southBoundary" />
+                <InfoField label="East Boundary" :value="property.technical?.eastBoundary" />
+                <InfoField label="West Boundary" :value="property.technical?.westBoundary" />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <InfoField label="PIN Status" :value="property.technical?.pinStatus || 'Pending'" />
+                <InfoField label="Tax Map / Section Ref" :value="property.technical?.mappingReference" />
+                <InfoField label="Ocular Inspection Date" :value="property.technical?.ocularInspectionDate" />
+                <InfoField label="Boundaries Verified" :value="property.technical?.boundariesVerified ? 'Yes' : 'No'" />
+                <InfoField
+                  v-if="property.technical?.technicalVerificationNotes"
+                  label="Technical Verification Notes"
+                  :value="property.technical?.technicalVerificationNotes"
+                  colspan
+                />
+              </div>
+            </section>
+
+            <!-- Card 4: Buildings & Plants / Trees (When Present) -->
+            <section
+              v-if="property.property?.propertyKind === 'Land with Improvements' || property.technical?.plantsTrees?.length"
+              class="p-5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/80 space-y-5"
             >
-              <h4 class="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-400">
-                Plants / Trees ({{ property.technical.plantsTrees.length }})
-              </h4>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div
-                  v-for="(plant, idx) in property.technical.plantsTrees"
-                  :key="idx"
-                  class="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/20 text-xs space-y-1"
-                >
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
-                      PLANTS/TREES #{{ idx + 1 }}
+              <h3 class="text-sm font-bold uppercase tracking-wide text-primary-800 dark:text-primary-400 pb-2 border-b border-gray-100 dark:border-gray-700">
+                4. Improvements (Buildings &amp; Plants / Trees)
+              </h3>
+
+              <div v-if="property.property?.propertyKind === 'Land with Improvements'" class="space-y-3">
+                <h4 class="text-xs font-bold uppercase tracking-wide text-purple-800 dark:text-purple-300">
+                  Buildings ({{ property.technical?.buildings?.length || effectiveBuildingCount }})
+                </h4>
+                <div v-if="property.technical?.buildings?.length" class="space-y-3">
+                  <div
+                    v-for="(bldg, bIdx) in property.technical.buildings"
+                    :key="bIdx"
+                    class="p-4 rounded-xl border border-purple-200 dark:border-purple-800/70 bg-purple-50/30 dark:bg-purple-950/20 space-y-3"
+                  >
+                    <span class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200">
+                      BUILDING #{{ bIdx + 1 }}
                     </span>
-                    <span class="font-bold text-emerald-800 dark:text-emerald-300">Qty: {{ plant.quantity }}</span>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      <InfoField label="Classification" :value="bldg.classification || property.property?.landClassification" />
+                      <InfoField label="Actual Use" :value="bldg.actualUse || property.property?.actualUse" />
+                      <InfoField label="Structural Type" :value="bldg.structuralType" />
+                      <InfoField label="Total Floor Area" :value="bldg.buildingArea ? `${bldg.buildingArea} sq.m` : ''" />
+                      <InfoField label="Storeys" :value="bldg.floors != null && bldg.floors !== '' ? String(bldg.floors) : ''" />
+                      <InfoField
+                        label="Year Built"
+                        :value="
+                          bldg.yearBuilt
+                            ? `${bldg.yearBuilt} (Age: ${Math.max(0, new Date().getFullYear() - Number(bldg.yearBuilt))} yr${Math.max(0, new Date().getFullYear() - Number(bldg.yearBuilt)) === 1 ? '' : 's'})`
+                            : ''
+                        "
+                      />
+                    </div>
                   </div>
-                  <p class="font-semibold text-sm text-gray-900 dark:text-white">
-                    {{ plant.plantKind === 'Other' ? (plant.customPlantKind || 'Other') : plant.plantKind }}
-                  </p>
-                  <p class="text-gray-600 dark:text-gray-300">
-                    Age: <strong>{{ plant.ageBracket }}</strong> · Bearing Status: <strong>{{ plant.bearingStatus }}</strong>
-                  </p>
+                </div>
+                <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <InfoField label="Classification" :value="property.technical?.buildingClassification || property.property?.landClassification" />
+                  <InfoField label="Actual Use" :value="property.technical?.buildingActualUse || property.property?.actualUse" />
+                  <InfoField label="Structural Type" :value="property.technical?.buildingType" />
+                  <InfoField label="Total Floor Area" :value="property.technical?.buildingArea ? `${property.technical.buildingArea} sq.m` : ''" />
+                  <InfoField label="Storeys" :value="property.technical?.floors" />
+                  <InfoField
+                    label="Year Built"
+                    :value="
+                      property.technical?.yearBuilt
+                        ? `${property.technical.yearBuilt} (Age: ${Math.max(0, new Date().getFullYear() - Number(property.technical.yearBuilt))} yr${Math.max(0, new Date().getFullYear() - Number(property.technical.yearBuilt)) === 1 ? '' : 's'})`
+                        : ''
+                    "
+                  />
                 </div>
               </div>
-            </div>
 
-            <div class="pt-6 border-t border-gray-200 dark:border-gray-700">
+              <div v-if="property.technical?.plantsTrees?.length" class="space-y-3">
+                <h4 class="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-400">
+                  Plants / Trees ({{ property.technical.plantsTrees.length }})
+                </h4>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div
+                    v-for="(plant, idx) in property.technical.plantsTrees"
+                    :key="idx"
+                    class="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/20 text-xs space-y-1"
+                  >
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
+                        PLANTS/TREES #{{ idx + 1 }}
+                      </span>
+                      <span class="font-bold text-emerald-800 dark:text-emerald-300">Qty: {{ plant.quantity }}</span>
+                    </div>
+                    <p class="font-semibold text-sm text-gray-900 dark:text-white">
+                      {{ plant.plantKind === 'Other' ? (plant.customPlantKind || 'Other') : plant.plantKind }}
+                    </p>
+                    <p class="text-gray-600 dark:text-gray-300">
+                      Age: <strong>{{ plant.ageBracket }}</strong> · Bearing Status: <strong>{{ plant.bearingStatus }}</strong>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Card 5: Site / Land Photos -->
+            <section class="p-5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/80">
               <LandPhotosGallery
                 :application-id="property.id"
                 :can-upload="property.status === 'Under_Review' || property.status === 'On_Hold'"
               />
-            </div>
+            </section>
           </div>
 
-          <!-- Tab 4: Supporting Documents (Review-by-Exception) -->
-          <div v-if="activeTab === 4" class="space-y-5">
+          <!-- Tab 1: Supporting Documents & Side-by-Side Split Preview -->
+          <div v-if="activeTab === 1" class="space-y-5">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h3 class="text-lg font-bold text-gray-900 dark:text-white">Supporting Documents</h3>
+                <h3 class="text-lg font-bold text-gray-900 dark:text-white">Supporting Documents &amp; Cross-Check</h3>
                 <p class="text-xs text-gray-600 dark:text-gray-400">
-                  Review-by-exception: required documents were pre-verified at intake by the Assessment Clerk. Spot-check via Preview and use <strong>Override / Reject</strong> only if you find a discrepancy.
+                  Click any document on the left to inspect it side-by-side against the encoded property facts. Use <strong>Override / Reject</strong> only if you find a discrepancy.
                 </p>
               </div>
               <span
@@ -368,34 +868,85 @@
               </span>
             </div>
 
-            <div
-              v-if="unverifiedRequired.length === 0 && rejectedDocs.length === 0"
-              class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200"
-            >
-              <strong>✓ Verified by Assessment Clerk:</strong> All required documents are already verified. No redundant re-clicking is required — proceed directly to <strong>Appraisal &amp; Valuation</strong> or <strong>Decision</strong> unless you need to override/reject a file.
+            <!-- Compact Encoded Data Cross-Check Bar -->
+            <div class="p-3.5 rounded-xl bg-primary-50/60 dark:bg-primary-950/30 border border-primary-200 dark:border-primary-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+              <div>
+                <span class="block text-[10px] font-bold uppercase tracking-wide text-primary-700 dark:text-primary-300">Owner</span>
+                <strong class="text-gray-900 dark:text-white truncate block">{{ property.taxpayerName }}</strong>
+              </div>
+              <div>
+                <span class="block text-[10px] font-bold uppercase tracking-wide text-primary-700 dark:text-primary-300">Title No.</span>
+                <strong class="font-mono text-gray-900 dark:text-white truncate block">
+                  {{ property.property?.titleType || '—' }} {{ property.property?.titleNumber || '' }}
+                </strong>
+              </div>
+              <div>
+                <span class="block text-[10px] font-bold uppercase tracking-wide text-primary-700 dark:text-primary-300">BLGF PIN</span>
+                <strong class="font-mono text-gray-900 dark:text-white truncate block">{{ property.property?.pin || '—' }}</strong>
+              </div>
+              <div>
+                <span class="block text-[10px] font-bold uppercase tracking-wide text-primary-700 dark:text-primary-300">Barangay</span>
+                <strong class="text-gray-900 dark:text-white truncate block">{{ property.location?.barangay || property.barangay || '—' }}</strong>
+              </div>
+              <div>
+                <span class="block text-[10px] font-bold uppercase tracking-wide text-primary-700 dark:text-primary-300">Lot Area</span>
+                <strong class="text-gray-900 dark:text-white truncate block">{{ areaDisplay || '—' }}</strong>
+              </div>
+              <div>
+                <span class="block text-[10px] font-bold uppercase tracking-wide text-primary-700 dark:text-primary-300">Survey / Lot</span>
+                <strong class="text-gray-900 dark:text-white truncate block">
+                  {{ [property.property?.surveyNumber, property.property?.cadastralLotNo ? `Lot ${property.property.cadastralLotNo}` : ''].filter(Boolean).join(' · ') || '—' }}
+                </strong>
+              </div>
             </div>
 
-            <div class="space-y-3">
-              <DocumentRow
-                v-for="doc in visibleDocuments"
-                :key="doc.type"
-                :document="doc"
-                :title-type="property.property?.titleType"
-                :building-count="effectiveBuildingCount"
-                :plants-trees-count="effectivePlantsTreesCount"
-                :required="requiredList.includes(doc.type)"
-                :show-verify="property.status === 'Under_Review' || property.status === 'On_Hold'"
-                :review-by-exception="true"
-                :busy="verifyingDocType === doc.type"
-                @view="onViewDocument"
-                @verify="verifyDocument"
-                @reject="openRejectDocModal"
-              />
+            <!-- Split-Screen Layout -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div class="lg:col-span-5 space-y-2.5">
+                <div
+                  v-for="doc in visibleDocuments"
+                  :key="doc.type"
+                  class="rounded-xl transition cursor-pointer"
+                  :class="
+                    selectedDocType === doc.type
+                      ? 'ring-2 ring-primary-600 dark:ring-primary-400 ring-offset-1 dark:ring-offset-gray-800'
+                      : ''
+                  "
+                  @click="selectPreviewDocument(doc)"
+                >
+                  <DocumentRow
+                    :document="doc"
+                    :title-type="property.property?.titleType"
+                    :building-count="effectiveBuildingCount"
+                    :plants-trees-count="effectivePlantsTreesCount"
+                    :required="requiredList.includes(doc.type)"
+                    :show-verify="property.status === 'Under_Review' || property.status === 'On_Hold'"
+                    :review-by-exception="true"
+                    :busy="verifyingDocType === doc.type"
+                    @view="selectPreviewDocument"
+                    @verify="verifyDocument"
+                    @reject="openRejectDocModal"
+                  />
+                </div>
+              </div>
+
+              <div class="lg:col-span-7 lg:sticky lg:top-4">
+                <InlineDocumentPreview
+                  :document="selectedPreviewDoc"
+                  :display-title="selectedPreviewDocTitle"
+                  :show-actions="property.status === 'Under_Review' || property.status === 'On_Hold'"
+                  :review-by-exception="true"
+                  :busy="!!selectedPreviewDoc && verifyingDocType === selectedPreviewDoc.type"
+                  @expand="onViewDocument"
+                  @verify="verifyDocument"
+                  @reject="openRejectDocModal"
+                />
+              </div>
             </div>
           </div>
 
-          <!-- Tab 5: Appraisal & Valuation (Embedded AssessmentPanel) -->
-          <div v-if="activeTab === 5" class="space-y-4">
+          <!-- Tab 2: Appraisal & Valuation (Embedded AssessmentPanel) -->
+          <div v-if="activeTab === 2" class="space-y-4">
             <AssessmentPanel
               :application-id="property.id"
               role="assessor"
@@ -415,8 +966,8 @@
             />
           </div>
 
-          <!-- Tab 6: Chronological Decision & Audit History -->
-          <div v-if="activeTab === 6" class="space-y-6">
+          <!-- Tab 3: Chronological Decision & Audit History -->
+          <div v-if="activeTab === 3" class="space-y-6">
             <div class="space-y-4">
               <h3 class="text-lg font-bold text-gray-900 dark:text-white">Decision &amp; Status History</h3>
               <StatusHistoryTimeline :items="property.statusHistory" />
@@ -442,7 +993,7 @@
                     <template v-if="entry.newValue"> · {{ formatAuditSummaryText(entry.newValue) }}</template>
                   </p>
 
-                  <!-- Human-Readable Field & Document Change Details (No Raw JSON) -->
+                  <!-- Human-Readable Field & Document Change Details -->
                   <div
                     v-if="auditDetailRows(entry).length > 0"
                     class="rounded-lg border border-gray-200/80 dark:border-gray-700 bg-white dark:bg-gray-800/80 p-3 space-y-2"
@@ -458,7 +1009,6 @@
                           {{ row.label }}
                         </p>
 
-                        <!-- Before -> After change -->
                         <div v-if="row.kind === 'changed'" class="flex items-center gap-1.5 flex-wrap text-xs">
                           <span class="px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 line-through break-words">
                             {{ row.before }}
@@ -469,7 +1019,6 @@
                           </span>
                         </div>
 
-                        <!-- Removed value -->
                         <p
                           v-else-if="row.kind === 'removed'"
                           class="inline-block px-1.5 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 line-through break-words"
@@ -477,7 +1026,6 @@
                           {{ row.before }}
                         </p>
 
-                        <!-- Added / recorded value -->
                         <p v-else class="text-gray-800 dark:text-gray-200 font-medium break-words">
                           {{ row.after }}
                         </p>
@@ -502,8 +1050,8 @@
             </div>
           </div>
 
-          <!-- Tab 7: Assessor Decision, Valuation Recap & 1-Step TD Issuance -->
-          <div v-if="activeTab === 7" class="space-y-6">
+          <!-- Tab 4: Stage 2 Assessor Decision, Valuation Recap & 1-Step TD Issuance -->
+          <div v-if="activeTab === 4" class="space-y-6">
             <h3 class="text-lg font-bold text-gray-900 dark:text-white">Municipal Assessor Decision &amp; Tax Declaration Sign-Off</h3>
 
             <div
@@ -511,7 +1059,13 @@
               class="p-4 bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 rounded-xl text-sm text-gray-700 dark:text-gray-300 space-y-1"
             >
               <p class="font-semibold">
-                This registration is not currently awaiting review (status: {{ property.status.replace(/_/g, ' ') }}).
+                This registration is not currently awaiting final Assessor sign-off (status: {{ formatStatusDisplay(property.status) }}).
+              </p>
+              <p v-if="property.status === 'Pending_Intake'" class="text-xs text-indigo-700 dark:text-indigo-300">
+                Documents were approved in Stage 1 and the filing is currently with the Assessment Clerk for property encoding, BLGF PIN assignment, and appraisal.
+              </p>
+              <p v-if="property.status === 'Returned'" class="text-xs text-amber-700 dark:text-amber-300">
+                Returned to {{ property.returnTarget === 'taxpayer' ? 'Taxpayer (for replacement documents)' : 'Assessment Clerk (for encoding / appraisal correction)' }}.
               </p>
               <p v-if="property.assessmentSummary?.tdNumber" class="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 Issued Tax Declaration: {{ property.assessmentSummary.tdNumber }}
@@ -528,7 +1082,7 @@
                 class="p-4 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 space-y-3"
               >
                 <p class="text-sm font-bold text-purple-950 dark:text-purple-200">
-                  This filing is currently On Hold. Resume review before approving, or Return / Reject directly below.
+                  This filing is currently On Hold. Resume review before approving, or Return to Clerk directly below.
                 </p>
                 <button
                   type="button"
@@ -548,7 +1102,7 @@
                   </p>
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-semibold">
                     <div :class="unverifiedRequired.length === 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'">
-                      {{ unverifiedRequired.length === 0 ? '✓ Required documents verified (Clerk)' : `✗ Unverified required docs: ${unverifiedRequired.join(', ')}` }}
+                      {{ unverifiedRequired.length === 0 ? '✓ Required documents verified' : `✗ Unverified required docs: ${unverifiedRequired.join(', ')}` }}
                     </div>
                     <div :class="rejectedDocs.length === 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'">
                       {{ rejectedDocs.length === 0 ? '✓ Zero rejected documents' : `✗ Rejected docs: ${rejectedDocs.map((d) => d.type).join(', ')}` }}
@@ -586,7 +1140,7 @@
                     <button
                       type="button"
                       class="text-xs font-semibold text-primary-700 dark:text-primary-400 hover:underline"
-                      @click="activeTab = 5"
+                      @click="activeTab = 2"
                     >
                       Review / Adjust Appraisal →
                     </button>
@@ -630,7 +1184,7 @@
                     <button
                       type="button"
                       class="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold whitespace-nowrap"
-                      @click="activeTab = 5"
+                      @click="activeTab = 2"
                     >
                       Price Now →
                     </button>
@@ -737,13 +1291,13 @@
                 <textarea
                   id="assessor-decision-remarks"
                   v-model="decision.remarks"
-                  placeholder="Enter clear decision remarks, hold justification, or correction instructions..."
+                  placeholder="Enter clear decision remarks, hold justification, or correction instructions for the Assessment Clerk..."
                   class="w-full px-4 py-3 text-sm border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600"
                   rows="4"
                 />
               </div>
 
-              <!-- Action Selector -->
+              <!-- Stage 2 Action Selector (Approve / Hold / Return to Clerk — No Reject) -->
               <div
                 class="grid grid-cols-1 gap-3"
                 :class="property.status === 'Under_Review' ? 'sm:grid-cols-3' : 'sm:grid-cols-1'"
@@ -784,7 +1338,7 @@
                   ]"
                   @click="decision.action = 'return'"
                 >
-                  Return for Correction
+                  Return to Clerk
                 </button>
               </div>
 
@@ -861,14 +1415,18 @@
 
       <ConfirmDialog
         :open="!!rejectDocTarget"
-        :title="`Reject Document: ${rejectDocTarget?.type || ''}`"
-        message="Specify why this document is rejected so the Assessment Clerk and walk-in taxpayer know exactly what replacement is required."
-        confirm-label="Reject Document"
+        :title="`Flag / Reject Document: ${rejectDocTarget?.type || ''}`"
+        :message="
+          isStage1DocReview
+            ? 'Specify why this uploaded document needs correction so the taxpayer knows exactly what replacement file to upload.'
+            : 'Specify why this document is rejected so the Assessment Clerk knows exactly what replacement is required.'
+        "
+        confirm-label="Flag Document"
         confirm-variant="danger"
         :loading="!!verifyingDocType"
         require-reason
-        reason-label="Rejection Reason"
-        reason-placeholder="e.g. Scan is illegible, expired Government ID, name mismatch with title..."
+        reason-label="Flag / Rejection Reason"
+        reason-placeholder="e.g. Scan is illegible, title page cut off, name mismatch with registered owner..."
         @confirm="confirmRejectDocument"
         @cancel="rejectDocTarget = null"
       />
@@ -885,7 +1443,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { PrinterIcon } from '@heroicons/vue/24/outline'
+import { DocumentCheckIcon, PrinterIcon } from '@heroicons/vue/24/outline'
 import {
   usePropertyStore,
   type DuplicateCheckResult,
@@ -894,6 +1452,7 @@ import {
 import type { AuditLog } from '@/stores/audit'
 import InfoField from '@/components/review/InfoField.vue'
 import DocumentRow from '@/components/review/DocumentRow.vue'
+import InlineDocumentPreview from '@/components/review/InlineDocumentPreview.vue'
 import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
 import AssessmentPanel from '@/components/assessment/AssessmentPanel.vue'
 import LandPhotosGallery from '@/components/assessment/LandPhotosGallery.vue'
@@ -904,18 +1463,20 @@ import StatusHistoryTimeline from '@/components/registration/StatusHistoryTimeli
 import DeficiencyNoticeModal from '@/components/registration/DeficiencyNoticeModal.vue'
 import {
   getVisibleDocuments,
+  isDocumentViewable,
   mergeDocumentsFromServer,
   rejectedDocumentsList,
   unverifiedRequiredDocuments,
 } from '@/utils/documents'
 import {
   formatAreaDisplay,
+  getDocumentDisplayMeta,
   isValidPinFormat,
   requiredDocumentTypesFor,
   toAreaSqm,
   todayIsoDate,
 } from '@/constants/documents'
-import { verifyDocumentApi } from '@/services/documentsApi'
+import { verifyAllDocumentsApi, verifyDocumentApi } from '@/services/documentsApi'
 import { checkDuplicatesApi, fetchApplicationAuditLogs, suggestPinApi } from '@/services/applicationsApi'
 import { parseApiError } from '@/services/apiError'
 import { useToast } from '@/composables/useToast'
@@ -929,47 +1490,49 @@ const activeTab = ref(0)
 const loading = ref(true)
 const loadError = ref<string | null>(null)
 const verifyingDocType = ref<string | null>(null)
+const verifyingAll = ref(false)
 const submittingDecision = ref(false)
 const rejectDocTarget = ref<PropertyDocument | null>(null)
 const previewDoc = ref<PropertyDocument | null>(null)
+const selectedDocType = ref<string | null>(null)
 const showDeficiencyNotice = ref(false)
 const duplicateCheck = ref<DuplicateCheckResult | null>(null)
 const suggestingPin = ref(false)
 const auditEntries = ref<AuditLog[]>([])
-
-const handleAutoSuggestPin = async () => {
-  const barangay = property.value?.location?.barangay || property.value?.barangay || ''
-  if (!barangay) {
-    toast.error('Barangay is missing on this application.', 'Cannot Suggest PIN')
-    return
-  }
-  suggestingPin.value = true
-  try {
-    const res = await suggestPinApi(barangay)
-    decision.value.pin = res.pin
-    if (!decision.value.arpNumber.trim()) {
-      decision.value.arpNumber = res.arpNumber
-    }
-    toast.success(`Suggested conflict-free PIN ${res.pin} for ${res.barangay}.`)
-  } catch (e) {
-    toast.error(parseApiError(e).message || 'Unable to suggest PIN.')
-  } finally {
-    suggestingPin.value = false
-  }
-}
 const auditLoading = ref(false)
 const overrideIdentifiers = ref(false)
+const stage1DecisionRef = ref<HTMLElement | null>(null)
 
-const tabs = [
-  'Owner & Declarant',
-  'Property & Legal',
-  'Location',
-  'Technical & Photos',
-  'Documents',
-  'Appraisal & Valuation',
+const propertyId = computed(() => route.params.id as string)
+const property = computed(() => propertyStore.getRegistrationById(propertyId.value))
+const isStage1DocReview = computed(() => property.value?.status === 'Pending_Assessor_Review')
+
+const stage1Tabs = [
+  'Documents & Split Preview',
+  'Owner & Declaration',
   'History & Audit',
-  'Decision',
 ]
+
+const stage2Tabs = computed(() => [
+  { key: 'overview', label: 'Overview (Owner & Property)', badge: '', badgeClass: '' },
+  {
+    key: 'documents',
+    label: 'Documents & Split Preview',
+    badge: `${verifiedRequiredCount.value}/${requiredList.value.length}`,
+    badgeClass:
+      unverifiedRequired.value.length === 0 && rejectedDocs.value.length === 0
+        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
+        : 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200',
+  },
+  { key: 'appraisal', label: 'Appraisal & Valuation', badge: '', badgeClass: '' },
+  { key: 'history', label: 'History & Audit', badge: '', badgeClass: '' },
+  { key: 'decision', label: 'Decision & Sign-Off', badge: '', badgeClass: '' },
+])
+
+const stage1Decision = ref({
+  action: null as null | 'approve_docs' | 'return' | 'reject',
+  remarks: '',
+})
 
 const decision = ref({
   action: null as null | 'approve' | 'hold' | 'return',
@@ -982,9 +1545,6 @@ const decision = ref({
 })
 
 const todayIso = todayIsoDate()
-
-const propertyId = computed(() => route.params.id as string)
-const property = computed(() => propertyStore.getRegistrationById(propertyId.value))
 
 const areaDisplay = computed(() =>
   formatAreaDisplay(property.value?.property?.totalArea, property.value?.property?.areaUnit),
@@ -1035,6 +1595,21 @@ const visibleDocuments = computed(() => {
   })
 })
 
+const uploadedDocCount = computed(
+  () => visibleDocuments.value.filter((d) => !!d.fileName && d.uploadStatus !== 'Pending').length,
+)
+
+const unverifiedUploadedCount = computed(
+  () => visibleDocuments.value.filter((d) => !!d.fileName && d.uploadStatus === 'Uploaded').length,
+)
+
+const missingRequiredDocs = computed(() =>
+  requiredList.value.filter((type) => {
+    const doc = visibleDocuments.value.find((d) => d.type === type)
+    return !doc || doc.uploadStatus === 'Pending' || doc.uploadStatus === 'Rejected'
+  }),
+)
+
 const unverifiedRequired = computed(() =>
   property.value?.requiredDocuments?.length
     ? property.value.requiredDocuments.filter((type) => {
@@ -1056,6 +1631,35 @@ const rejectedDocs = computed(() => rejectedDocumentsList(visibleDocuments.value
 
 const verifiedRequiredCount = computed(() =>
   Math.max(0, requiredList.value.length - unverifiedRequired.value.length),
+)
+
+const selectedPreviewDoc = computed<PropertyDocument | null>(() => {
+  if (!visibleDocuments.value.length) return null
+  if (selectedDocType.value) {
+    const exact = visibleDocuments.value.find((d) => d.type === selectedDocType.value)
+    if (exact) return exact
+  }
+  return (
+    visibleDocuments.value.find((d) => isDocumentViewable(d)) ??
+    visibleDocuments.value[0] ??
+    null
+  )
+})
+
+const selectedPreviewDocTitle = computed(() => {
+  if (!selectedPreviewDoc.value) return ''
+  return getDocumentDisplayMeta(selectedPreviewDoc.value.type, property.value?.property?.titleType, {
+    buildingCount: effectiveBuildingCount.value,
+    plantsTreesCount: effectivePlantsTreesCount.value,
+  }).displayName
+})
+
+const selectPreviewDocument = (doc: PropertyDocument) => {
+  selectedDocType.value = doc.type
+}
+
+const canApproveStage1Docs = computed(
+  () => missingRequiredDocs.value.length === 0 && rejectedDocs.value.length === 0,
 )
 
 const pinConfirmedAndValid = computed(
@@ -1082,8 +1686,42 @@ const canApprove = computed(
 const peso = (v: number | string | undefined | null) =>
   new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(Number(v ?? 0))
 
+const formatStatusDisplay = (status: string) => {
+  if (status === 'Pending_Assessor_Review') return 'Pending Assessor Review'
+  if (status === 'Pending_Intake') return 'For Clerk Encoding'
+  return status.replace(/_/g, ' ')
+}
+
+const scrollToStage1Decision = () => {
+  stage1DecisionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+const handleAutoSuggestPin = async () => {
+  const barangay = property.value?.location?.barangay || property.value?.barangay || ''
+  if (!barangay) {
+    toast.error('Barangay is missing on this application.', 'Cannot Suggest PIN')
+    return
+  }
+  suggestingPin.value = true
+  try {
+    const res = await suggestPinApi(barangay)
+    decision.value.pin = res.pin
+    if (!decision.value.arpNumber.trim()) {
+      decision.value.arpNumber = res.arpNumber
+    }
+    toast.success(`Suggested conflict-free PIN ${res.pin} for ${res.barangay}.`)
+  } catch (e) {
+    toast.error(parseApiError(e).message || 'Unable to suggest PIN.')
+  } finally {
+    suggestingPin.value = false
+  }
+}
+
 const runDuplicateCheck = async () => {
-  if (!property.value) return
+  if (!property.value || property.value.status === 'Pending_Assessor_Review') {
+    duplicateCheck.value = null
+    return
+  }
   try {
     duplicateCheck.value = await checkDuplicatesApi({
       excludeApplicationId: property.value.id,
@@ -1117,6 +1755,7 @@ let pinCheckTimer: ReturnType<typeof setTimeout> | null = null
 watch(
   () => [decision.value.pin, decision.value.arpNumber],
   () => {
+    if (isStage1DocReview.value) return
     if (pinCheckTimer) clearTimeout(pinCheckTimer)
     pinCheckTimer = setTimeout(() => void runDuplicateCheck(), 400)
   },
@@ -1136,12 +1775,18 @@ const loadProperty = async () => {
   loadError.value = null
   try {
     const app = await propertyStore.fetchRegistrationById(propertyId.value)
+    activeTab.value = 0
     decision.value.pin = app.property?.pin || ''
     decision.value.arpNumber = app.property?.arpNumber || ''
     decision.value.mappingReference = app.technical?.mappingReference || ''
     decision.value.ocularInspectionDate = app.technical?.ocularInspectionDate || ''
     decision.value.boundariesVerified = !!app.technical?.boundariesVerified
     overrideIdentifiers.value = !decision.value.pin.trim() || !isValidPinFormat(decision.value.pin)
+
+    const mergedDocs = visibleDocuments.value
+    const firstViewable = mergedDocs.find((d) => isDocumentViewable(d)) ?? mergedDocs[0]
+    selectedDocType.value = firstViewable?.type ?? null
+
     await Promise.all([runDuplicateCheck(), loadAudit()])
   } catch (e) {
     loadError.value = parseApiError(e).message
@@ -1173,6 +1818,24 @@ const verifyDocument = async (doc: PropertyDocument, reviewRemarks?: string) => 
   }
 }
 
+const handleVerifyAllUploaded = async () => {
+  if (!property.value) return
+  verifyingAll.value = true
+  try {
+    const res = await verifyAllDocumentsApi(
+      property.value.id,
+      'Verified by Municipal Assessor during Stage 1 document review',
+    )
+    await propertyStore.fetchRegistrationById(property.value.id)
+    void loadAudit()
+    toast.success(`Verified ${res.verifiedCount} uploaded document${res.verifiedCount === 1 ? '' : 's'}.`)
+  } catch (e) {
+    toast.error(parseApiError(e).message, 'Batch Verification Failed')
+  } finally {
+    verifyingAll.value = false
+  }
+}
+
 const openRejectDocModal = (doc: PropertyDocument) => {
   rejectDocTarget.value = doc
 }
@@ -1186,9 +1849,9 @@ const confirmRejectDocument = async (reason: string) => {
     await propertyStore.fetchRegistrationById(property.value.id)
     void loadAudit()
     rejectDocTarget.value = null
-    toast.warning(`${doc.type} marked as Rejected.`)
+    toast.warning(`${doc.type} flagged as Rejected.`)
   } catch (e) {
-    toast.error(parseApiError(e).message, 'Rejection Failed')
+    toast.error(parseApiError(e).message, 'Flag Failed')
   } finally {
     verifyingDocType.value = null
   }
@@ -1208,6 +1871,43 @@ const handleResumeReview = async () => {
     void loadAudit()
   } catch (e) {
     toast.error(parseApiError(e).message, 'Resume Failed')
+  } finally {
+    submittingDecision.value = false
+  }
+}
+
+const confirmStage1Decision = async () => {
+  if (!property.value || !stage1Decision.value.action) return
+  const id = property.value.id
+  const refNo = property.value.intakeRef
+  submittingDecision.value = true
+
+  try {
+    if (stage1Decision.value.action === 'approve_docs') {
+      await propertyStore.assessorApproveDocuments(
+        id,
+        stage1Decision.value.remarks.trim() || undefined,
+      )
+      toast.success(`Documents approved for ${refNo} — forwarded to the Assessment Clerk for encoding.`)
+      void propertyStore.fetchSummary()
+      router.push('/assessor/applications')
+    } else if (stage1Decision.value.action === 'return') {
+      if (stage1Decision.value.remarks.trim().length < 3) return
+      await propertyStore.assessorReturn(id, stage1Decision.value.remarks.trim())
+      toast.warning(`Submission ${refNo} returned to the taxpayer for document corrections.`)
+      void propertyStore.fetchSummary()
+      void loadAudit()
+      showDeficiencyNotice.value = true
+    } else if (stage1Decision.value.action === 'reject') {
+      if (stage1Decision.value.remarks.trim().length < 3) return
+      await propertyStore.assessorReject(id, stage1Decision.value.remarks.trim())
+      toast.error(`Submission ${refNo} rejected and closed.`)
+      void propertyStore.fetchSummary()
+      void loadAudit()
+      showDeficiencyNotice.value = true
+    }
+  } catch (e) {
+    toast.error(parseApiError(e).message, 'Decision Failed')
   } finally {
     submittingDecision.value = false
   }
@@ -1261,7 +1961,7 @@ const confirmDecision = async () => {
   }
 }
 
-const formatDateTime = (iso?: string) => {
+const formatDateTime = (iso?: string | null) => {
   if (!iso) return '—'
   return new Date(iso).toLocaleString('en-PH', {
     year: 'numeric',
@@ -1272,7 +1972,7 @@ const formatDateTime = (iso?: string) => {
   })
 }
 
-// Human-readable Audit Trail formatters (replaces raw JSON display)
+// Human-readable Audit Trail formatters
 const expandedAuditIds = ref<Record<string, boolean>>({})
 
 const toggleAuditExpanded = (id: string) => {
@@ -1293,6 +1993,9 @@ const AUDIT_FIELD_LABELS: Record<string, string> = {
   remarks: 'Remarks',
   reason: 'Reason',
   hold_reason: 'Hold Reason',
+  return_target: 'Returned To',
+  docs_approved_at: 'Docs Approved At',
+  docs_approved_by: 'Docs Approved By',
   correction_notes: 'Correction Notes',
   document_type: 'Document Type',
   file_name: 'File Name',
@@ -1359,7 +2062,8 @@ const AUDIT_MONEY_KEYS = new Set([
 ])
 
 const AUDIT_STATUS_LABELS: Record<string, string> = {
-  Pending_Intake: 'Pending Intake',
+  Pending_Assessor_Review: 'Pending Assessor Review',
+  Pending_Intake: 'For Clerk Encoding',
   Under_Review: 'Under Review',
   UnderReview: 'Under Review',
   On_Hold: 'On Hold',
@@ -1426,7 +2130,8 @@ const formatAuditFieldValue = (key: string, val: unknown): string => {
 
 const formatAuditSummaryText = (text: string): string =>
   text
-    .replace(/\bPending_Intake\b/g, 'Pending Intake')
+    .replace(/\bPending_Assessor_Review\b/g, 'Pending Assessor Review')
+    .replace(/\bPending_Intake\b/g, 'For Clerk Encoding')
     .replace(/\bUnder_Review\b/g, 'Under Review')
     .replace(/\bUnderReview\b/g, 'Under Review')
     .replace(/\bOn_Hold\b/g, 'On Hold')

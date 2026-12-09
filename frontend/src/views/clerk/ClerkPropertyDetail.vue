@@ -40,10 +40,10 @@
       <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div>
           <router-link
-            to="/clerk/registrations"
+            :to="property.status === 'Active' ? '/clerk/property-registry' : '/clerk/registrations'"
             class="text-sm font-medium text-primary-700 dark:text-primary-400 hover:underline"
           >
-            ← Back to Registration Queue
+            {{ property.status === 'Active' ? '← Back to Property Registry' : '← Back to Registration Queue' }}
           </router-link>
           <div class="flex items-center gap-3 flex-wrap mt-2">
             <h2 class="text-2xl font-bold text-gray-900 dark:text-white font-mono">
@@ -92,6 +92,19 @@
 
       <!-- Status & Alert Banners -->
       <div
+        v-if="property.status === 'Pending_Assessor_Review'"
+        class="p-4 sm:p-5 bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 rounded-xl space-y-1.5"
+      >
+        <p class="text-sm font-bold text-teal-950 dark:text-teal-200">
+          Stage 1 — Awaiting Municipal Assessor Document Review (Read-Only)
+        </p>
+        <p class="text-xs sm:text-sm text-teal-900 dark:text-teal-100">
+          This online taxpayer submission was routed directly to the Municipal Assessor for initial document screening.
+          Once the Municipal Assessor approves the documents, this filing will automatically unlock in your <strong>For Clerk Encoding</strong> queue.
+        </p>
+      </div>
+
+      <div
         v-if="property.status === 'Pending_Intake'"
         class="p-4 sm:p-5 bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-xl space-y-4"
       >
@@ -99,7 +112,7 @@
           <div class="space-y-1">
             <div class="flex items-center gap-2 flex-wrap">
               <p class="text-sm font-bold text-indigo-950 dark:text-indigo-200">
-                Online Documents Received — Clerk Intake, Verification &amp; Appraisal
+                ✓ Documents Pre-Approved by Municipal Assessor — Ready for Clerk Encoding &amp; Appraisal
               </p>
               <span
                 v-if="intakeScreening"
@@ -114,21 +127,25 @@
               >
                 {{
                   intakeScreening.verdict === 'ready'
-                    ? `Ready for Assessor (${intakeScreening.score}%)`
+                    ? `Ready for Final Review (${intakeScreening.score}%)`
                     : intakeScreening.verdict === 'needs_review'
                       ? `Pending Clerk Encoding & Appraisal (${intakeScreening.score}%)`
                       : `Action Needed (${intakeScreening.score}%)`
                 }}
               </span>
             </div>
+            <p v-if="property.docsApprovedAt" class="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+              Approved by {{ property.docsApprovedByName || 'Municipal Assessor' }} on {{ formatDateTime(property.docsApprovedAt) }}
+              <template v-if="property.remarks"> · "{{ property.remarks }}"</template>
+            </p>
             <p class="text-xs sm:text-sm text-indigo-900 dark:text-indigo-200">
               {{
                 intakeScreening?.summary ||
-                  'Verify the taxpayer’s uploaded documents, encode property details & BLGF PIN, and complete the Appraisal draft in the Registration Wizard before forwarding to the Municipal Assessor.'
+                  'Open this filing in the Registration & Appraisal Wizard to encode property details, assign the BLGF PIN, and compute the appraisal before submitting for final Municipal Assessor sign-off.'
               }}
             </p>
             <p v-if="flaggedDocCount > 0" class="text-xs font-semibold text-red-700 dark:text-red-300">
-              {{ flaggedDocCount }} document{{ flaggedDocCount === 1 ? '' : 's' }} currently flagged for taxpayer replacement.
+              {{ flaggedDocCount }} document{{ flaggedDocCount === 1 ? '' : 's' }} currently flagged.
             </p>
           </div>
 
@@ -145,23 +162,16 @@
               type="button"
               :disabled="fastTracking"
               class="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg shadow-sm transition"
-              @click="handleFastTrack"
+              @click="handleSubmitCompletePacket"
             >
-              {{ fastTracking ? 'Forwarding...' : 'Forward Complete Packet to Assessor' }}
+              {{ fastTracking ? 'Submitting...' : 'Submit Complete Packet to Assessor' }}
             </button>
             <button
               type="button"
               class="px-3.5 py-2 text-xs font-semibold text-indigo-900 dark:text-indigo-100 bg-white dark:bg-gray-800 border border-indigo-300 dark:border-indigo-700 hover:bg-indigo-100/60 rounded-lg transition"
               @click="activeTab = 4"
             >
-              Verify Documents
-            </button>
-            <button
-              type="button"
-              class="px-3.5 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 hover:bg-amber-100 rounded-lg transition"
-              @click="openReturnToTaxpayerConfirm(property)"
-            >
-              Return to Taxpayer
+              View Approved Docs
             </button>
           </div>
         </div>
@@ -242,10 +252,22 @@
       </div>
 
       <div
-        v-if="property.status === 'Returned'"
+        v-if="property.status === 'Returned' && property.returnTarget === 'taxpayer'"
         class="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl space-y-1"
       >
-        <p class="text-sm font-bold text-amber-950 dark:text-amber-200">Assessor Remarks (Correction Required)</p>
+        <p class="text-sm font-bold text-amber-950 dark:text-amber-200">
+          Returned to Taxpayer by Municipal Assessor (Read-Only)
+        </p>
+        <p class="text-sm text-amber-900 dark:text-amber-100 whitespace-pre-wrap">
+          {{ property.remarks || 'Awaiting corrected / clearer replacement documents from the taxpayer.' }}
+        </p>
+      </div>
+
+      <div
+        v-else-if="property.status === 'Returned'"
+        class="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl space-y-1"
+      >
+        <p class="text-sm font-bold text-amber-950 dark:text-amber-200">Assessor Remarks (Clerk Correction Required)</p>
         <p class="text-sm text-amber-900 dark:text-amber-100 whitespace-pre-wrap">
           {{ property.remarks || 'Please review rejected documents and return details.' }}
         </p>
@@ -325,7 +347,7 @@
           </p>
         </div>
         <button
-          v-if="['Draft', 'Pending_Intake', 'Returned'].includes(property.status)"
+          v-if="isClerkEditableStatus"
           type="button"
           class="px-3.5 py-2 text-xs font-semibold text-primary-800 dark:text-primary-200 bg-primary-50 dark:bg-primary-900/30 border border-primary-200 dark:border-primary-800 hover:bg-primary-100 rounded-lg whitespace-nowrap transition"
           @click="router.push({ name: 'NewRegistration', query: { edit: property.id, step: '4' } })"
@@ -638,15 +660,7 @@
           class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-lg transition"
           @click="openSubmitConfirm(property)"
         >
-          Forward Complete Packet to Assessor
-        </button>
-        <button
-          v-if="property.status === 'Pending_Intake'"
-          type="button"
-          class="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg transition"
-          @click="openReturnToTaxpayerConfirm(property)"
-        >
-          Return to Taxpayer
+          Submit Complete Packet to Assessor
         </button>
         <button
           v-if="property.status === 'Draft'"
@@ -665,7 +679,7 @@
           Submit for Review
         </button>
         <button
-          v-if="property.status === 'Returned'"
+          v-if="isClerkReturned"
           type="button"
           class="px-5 py-2.5 bg-primary-700 hover:bg-primary-800 text-white text-sm font-semibold rounded-lg transition"
           @click="goToEdit(property)"
@@ -673,7 +687,7 @@
           Edit &amp; Fix Registration
         </button>
         <button
-          v-if="property.status === 'Returned'"
+          v-if="isClerkReturned"
           type="button"
           class="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold rounded-lg transition"
           @click="openResubmitConfirm(property)"
@@ -769,7 +783,6 @@ const toast = useToast()
 const {
   goToEdit,
   openSubmitConfirm,
-  openReturnToTaxpayerConfirm,
   openResubmitConfirm,
   openDeleteConfirm,
   openUploadModal,
@@ -831,15 +844,15 @@ const loadAutomationContext = async () => {
   }
 }
 
-const handleFastTrack = async () => {
+const handleSubmitCompletePacket = async () => {
   if (!property.value) return
   fastTracking.value = true
   try {
-    await propertyStore.fastTrackApplication(property.value.id)
-    toast.success(`${property.value.intakeRef} passed automated screening and was forwarded to the Municipal Assessor.`)
+    await propertyStore.submitDraft(property.value.id)
+    toast.success(`${property.value.intakeRef} complete packet submitted for Municipal Assessor final sign-off.`)
     await loadProperty()
   } catch (e) {
-    toast.error(parseApiError(e).message, 'Forwarding Blocked')
+    toast.error(parseApiError(e).message, 'Submission Blocked')
   } finally {
     fastTracking.value = false
   }
@@ -987,25 +1000,26 @@ const flaggedDocCount = computed(
   () => visibleDocuments.value.filter((d) => d.uploadStatus === 'Rejected').length,
 )
 
-const canClerkVerifyDocs = computed(() => {
+const isClerkReturned = computed(
+  () => property.value?.status === 'Returned' && property.value?.returnTarget !== 'taxpayer',
+)
+
+const isClerkEditableStatus = computed(() => {
   const s = property.value?.status
-  return s === 'Draft' || s === 'Pending_Intake' || s === 'Returned'
+  return s === 'Draft' || s === 'Pending_Intake' || isClerkReturned.value
 })
+
+const canClerkVerifyDocs = computed(() => isClerkEditableStatus.value)
 
 const unverifiedUploadedCount = computed(
   () => visibleDocuments.value.filter((d) => d.fileName && d.uploadStatus === 'Uploaded').length,
 )
 
-const canUploadDocs = computed(
-  () =>
-    property.value?.status === 'Returned' ||
-    property.value?.status === 'Draft' ||
-    property.value?.status === 'Pending_Intake',
-)
+const canUploadDocs = computed(() => isClerkEditableStatus.value)
 
 const canUploadPhotos = computed(() => {
   const s = property.value?.status
-  if (s === 'Draft' || s === 'Returned') return true
+  if (s === 'Draft' || s === 'Pending_Intake' || isClerkReturned.value) return true
   if (s === 'Active') {
     const aStatus = property.value?.assessmentSummary?.status
     return !aStatus || aStatus === 'Draft' || aStatus === 'Returned'
@@ -1017,7 +1031,7 @@ const areaLabel = computed(() =>
   formatAreaDisplay(property.value?.property?.totalArea, property.value?.property?.areaUnit),
 )
 
-const formatDateTime = (iso?: string) => {
+const formatDateTime = (iso?: string | null) => {
   if (!iso) return '—'
   return new Date(iso).toLocaleString('en-PH', {
     year: 'numeric',

@@ -22,8 +22,16 @@
               Registration {{ lockedApplication.intakeRef }} Is Read-Only
             </h2>
             <p class="text-sm text-gray-600 dark:text-gray-300 mt-1">
-              Only <strong>Draft</strong> and <strong>Returned</strong> registrations can be modified.
-              This record is currently locked with status:
+              <template v-if="lockedApplication.status === 'Pending_Assessor_Review'">
+                This online taxpayer declaration is currently in Stage 1 document review with the <strong>Municipal Assessor</strong> and will unlock for Clerk encoding once approved.
+              </template>
+              <template v-else-if="lockedApplication.status === 'Returned' && lockedApplication.returnTarget === 'taxpayer'">
+                This declaration was returned by the Municipal Assessor to the <strong>Taxpayer</strong> for document replacements and is read-only until resubmitted and approved.
+              </template>
+              <template v-else>
+                Only <strong>Draft</strong>, <strong>For Clerk Encoding</strong>, and <strong>Clerk-Returned</strong> registrations can be modified.
+                This record is currently locked with status:
+              </template>
             </p>
           </div>
           <StatusBadge :status="lockedApplication.status" size="md" />
@@ -120,6 +128,27 @@
 
         <!-- Compact Document Summary Indicator -->
         <DocumentSummaryBar :summary="docSummary" @open="openDocumentDrawer()" />
+
+        <!-- Stage 1 Assessor Document Pre-Approval Banner (for Assessor-approved online filings) -->
+        <div
+          v-if="editingStatus === 'Pending_Intake' && editingDocsApprovedAt"
+          class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-sm text-emerald-950 dark:text-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div class="space-y-1">
+            <p class="font-bold text-xs uppercase tracking-wide text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+              <CheckCircleIcon class="w-4 h-4" />
+              Documents Pre-Approved by Municipal Assessor
+            </p>
+            <p class="text-xs text-emerald-900 dark:text-emerald-200">
+              Approved by <strong>{{ editingDocsApprovedByName || 'Municipal Assessor' }}</strong> on
+              <strong>{{ new Date(editingDocsApprovedAt).toLocaleString('en-PH', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }}</strong>.
+              Encode the property details, BLGF PIN, field verification, and Appraisal below, then submit for final Tax Declaration sign-off.
+            </p>
+            <p v-if="editingRemarks" class="text-xs italic text-emerald-800 dark:text-emerald-300">
+              Assessor note: "{{ editingRemarks }}"
+            </p>
+          </div>
+        </div>
 
         <!-- Assessor Return Remarks Banner -->
         <div
@@ -2381,6 +2410,8 @@ const toast = useToast()
 const editingId = ref<string | null>(null)
 const editingStatus = ref<PropertyApplication['status'] | null>(null)
 const editingRemarks = ref('')
+const editingDocsApprovedAt = ref<string | null>(null)
+const editingDocsApprovedByName = ref<string | null>(null)
 const editingChecklistVersion = ref<number>(2)
 const lockedApplication = ref<PropertyApplication | null>(null)
 const loadingEdit = ref(false)
@@ -3244,7 +3275,7 @@ watch(priorSearchQuery, (q) => {
         fetchPropertiesPaginated({ search: q.trim(), per_page: 5 }),
         fetchApplicationsPaginated({
           search: q.trim(),
-          status: 'Draft,Pending_Intake,Under_Review,On_Hold,Returned',
+          status: 'Draft,Pending_Assessor_Review,Pending_Intake,Under_Review,On_Hold,Returned',
           per_page: 5,
         }),
       ])
@@ -3881,7 +3912,11 @@ const jumpToStep = async (idx: number) => {
 }
 
 const loadFromProperty = (app: PropertyApplication) => {
-  if (app.status !== 'Draft' && app.status !== 'Pending_Intake' && app.status !== 'Returned') {
+  const isTaxpayerReturned = app.status === 'Returned' && app.returnTarget === 'taxpayer'
+  if (
+    isTaxpayerReturned ||
+    (app.status !== 'Draft' && app.status !== 'Pending_Intake' && app.status !== 'Returned')
+  ) {
     lockedApplication.value = app
     return
   }
@@ -3889,6 +3924,8 @@ const loadFromProperty = (app: PropertyApplication) => {
   editingId.value = app.id
   editingStatus.value = app.status
   editingRemarks.value = app.remarks || ''
+  editingDocsApprovedAt.value = app.docsApprovedAt ?? null
+  editingDocsApprovedByName.value = app.docsApprovedByName ?? null
   editingChecklistVersion.value = app.checklistVersion ?? 1
   lastAutoAssignedPin.value = null
   maxReachedStep.value = stepConfigs.length - 1

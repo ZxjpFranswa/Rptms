@@ -15,16 +15,20 @@
       </div>
 
       <div class="flex items-center gap-2">
+        <span class="text-xs font-medium text-gray-500 dark:text-gray-400">
+          {{ photos.length }} / {{ MAX_LAND_PHOTOS }} photos
+        </span>
         <button
           v-if="canUpload"
           type="button"
-          class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm transition"
+          :disabled="photos.length >= MAX_LAND_PHOTOS"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold rounded-lg shadow-sm transition"
           @click="openUploadModal = true"
         >
           <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
           </svg>
-          Add Land Photo
+          {{ photos.length >= MAX_LAND_PHOTOS ? 'Photo Limit Reached' : 'Add Land Photo' }}
         </button>
       </div>
     </div>
@@ -233,7 +237,7 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                 </svg>
                 <p class="font-medium text-gray-700 dark:text-gray-200">Click to choose image file</p>
-                <p class="text-gray-400">JPG, PNG, WEBP up to 12MB</p>
+                <p class="text-gray-400">JPG, PNG, WEBP up to 12MB · Auto-optimized before upload (max {{ MAX_LAND_PHOTOS }} photos)</p>
               </div>
             </div>
           </div>
@@ -339,12 +343,15 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useApi } from '@/composables/useApi'
 import { parseApiError } from '@/services/apiError'
+import { compressImageForUpload } from '@/utils/imageCompression'
 import {
   deleteLandPhotoApi,
   fetchLandPhotosApi,
   uploadLandPhotoApi,
   type LandPhoto,
 } from '@/services/assessmentsApi'
+
+const MAX_LAND_PHOTOS = 10
 
 interface Props {
   applicationId: string
@@ -453,11 +460,15 @@ const submitUpload = async () => {
   uploading.value = true
   uploadError.value = ''
   try {
+    const preparedFile = await compressImageForUpload(selectedFile.value, {
+      maxDimension: 1600,
+      quality: 0.78,
+    })
     const formData = new FormData()
     formData.append('title', uploadForm.title)
     formData.append('category', uploadForm.category)
     if (uploadForm.caption) formData.append('caption', uploadForm.caption)
-    formData.append('file', selectedFile.value)
+    formData.append('file', preparedFile)
 
     const saved = await uploadLandPhotoApi(props.applicationId, formData)
     photos.value.unshift(saved)

@@ -44,15 +44,22 @@ class AssessmentController extends Controller
                 ApplicationStatus::Active,
             ])->whereHas('assessment', fn ($q) => $q->whereIn('status', ['UnderReview', 'Approved', 'Authorized']));
         } else {
-            // Clerk / Admin workspace: in-progress registration drafts/returns, packets under review, and active properties.
-            $base->whereIn('status', [
-                ApplicationStatus::Draft,
-                ApplicationStatus::PendingIntake,
-                ApplicationStatus::Returned,
-                ApplicationStatus::UnderReview,
-                ApplicationStatus::OnHold,
-                ApplicationStatus::Active,
-            ]);
+            // Clerk / Admin workspace: in-progress registration drafts/returns (excluding taxpayer-returned Stage 1 docs), packets under review, and active properties.
+            $base->where(function ($q) {
+                $q->whereIn('status', [
+                    ApplicationStatus::Draft,
+                    ApplicationStatus::PendingIntake,
+                    ApplicationStatus::UnderReview,
+                    ApplicationStatus::OnHold,
+                    ApplicationStatus::Active,
+                ])->orWhere(function ($ret) {
+                    $ret->where('status', ApplicationStatus::Returned)
+                        ->where(function ($rt) {
+                            $rt->whereNull('return_target')
+                                ->orWhere('return_target', '!=', 'taxpayer');
+                        });
+                });
+            });
         }
 
         // Stats ignore search/filter so the header cards stay stable.

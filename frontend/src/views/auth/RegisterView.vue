@@ -268,7 +268,7 @@
                     Click to select Government ID file
                   </p>
                   <p class="text-xs text-gray-500 dark:text-gray-400">
-                    PDF, JPG, PNG, or WEBP — max 10MB. Stored securely on private municipal storage.
+                    PDF, JPG, PNG, or WEBP — max 10MB (images auto-optimized before upload). Stored securely on private municipal storage.
                   </p>
                 </label>
               </div>
@@ -320,6 +320,7 @@ import FormInput from '@/components/forms/FormInput.vue'
 import FormSelect from '@/components/forms/FormSelect.vue'
 import { OWNER_TYPES, VALID_GOVERNMENT_ID_TYPES } from '@/constants/documents'
 import { formatFileSize, validateDocumentFile } from '@/utils/documents'
+import { compressImageForUpload } from '@/utils/imageCompression'
 import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 
@@ -355,7 +356,7 @@ const submitting = ref(false)
 
 const fieldError = (key: string) => fieldErrors.value[key]?.[0]
 
-const onFileSelect = (event: Event) => {
+const onFileSelect = async (event: Event) => {
   fileError.value = ''
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -369,7 +370,7 @@ const onFileSelect = (event: Event) => {
     return
   }
 
-  idFile.value = file
+  idFile.value = await compressImageForUpload(file, { maxDimension: 2000, quality: 0.82 })
 }
 
 const handleSubmit = async () => {

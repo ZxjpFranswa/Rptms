@@ -5,8 +5,11 @@ namespace App\Providers;
 use App\Models\Application;
 use App\Models\Setting;
 use App\Policies\ApplicationPolicy;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
@@ -21,6 +24,13 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Gate::policy(Application::class, ApplicationPolicy::class);
+
+        RateLimiter::for('uploads', static function (Request $request): Limit {
+            $perMinute = max(1, (int) config('filesystems.upload_rate_limit_per_minute', 30));
+            $key = $request->user()?->id ? 'upload-user:'.$request->user()->id : 'upload-ip:'.$request->ip();
+
+            return Limit::perMinute($perMinute)->by($key);
+        });
 
         // Enforce configurable idle session timeout (Settings -> sessionTimeout in minutes)
         // Runs before Sanctum refreshes last_used_at, and does not affect TransientToken (Sanctum::actingAs).

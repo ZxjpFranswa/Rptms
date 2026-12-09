@@ -32,22 +32,35 @@ class ApplicationPolicy
             return false;
         }
 
+        if ($application->status === ApplicationStatus::Returned) {
+            return $application->return_target !== 'taxpayer';
+        }
+
         return in_array($application->status, [
             ApplicationStatus::Draft,
             ApplicationStatus::PendingIntake,
-            ApplicationStatus::Returned,
         ], true);
     }
 
     public function updateAsTaxpayer(User $user, Application $application): bool
     {
-        return $user->role === UserRole::Taxpayer
-            && (bool) $user->taxpayer_id
-            && $application->taxpayer_id === $user->taxpayer_id
-            && in_array($application->status, [
-                ApplicationStatus::Draft,
-                ApplicationStatus::Returned,
-            ], true);
+        if (
+            $user->role !== UserRole::Taxpayer
+            || ! $user->taxpayer_id
+            || $application->taxpayer_id !== $user->taxpayer_id
+        ) {
+            return false;
+        }
+
+        if ($application->status === ApplicationStatus::Draft) {
+            return true;
+        }
+
+        if ($application->status === ApplicationStatus::Returned) {
+            return $application->return_target !== 'clerk';
+        }
+
+        return false;
     }
 
     public function delete(User $user, Application $application): bool
@@ -78,15 +91,19 @@ class ApplicationPolicy
         }
 
         if ($user->role === UserRole::AssessmentClerk) {
+            if ($application->status === ApplicationStatus::Returned) {
+                return $application->return_target !== 'taxpayer';
+            }
+
             return in_array($application->status, [
                 ApplicationStatus::Draft,
                 ApplicationStatus::PendingIntake,
-                ApplicationStatus::Returned,
             ], true);
         }
 
         if ($user->role === UserRole::MunicipalAssessor) {
             return in_array($application->status, [
+                ApplicationStatus::PendingAssessorReview,
                 ApplicationStatus::UnderReview,
                 ApplicationStatus::OnHold,
             ], true);

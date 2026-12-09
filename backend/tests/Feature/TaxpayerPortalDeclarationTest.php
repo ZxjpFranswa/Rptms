@@ -207,41 +207,59 @@ class TaxpayerPortalDeclarationTest extends TestCase
             ])->assertCreated();
         }
 
-        // 4. Submit online -> transitions to Pending_Intake and notifies Assessment Clerk
+        // 4. Submit online -> transitions directly to Pending_Assessor_Review and notifies Municipal Assessor (not Clerk)
         $this->postJson("/api/portal/declarations/{$appId}/submit", ['attested' => true])
             ->assertOk()
-            ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
+            ->assertJsonPath('status', ApplicationStatus::PendingAssessorReview->value);
 
         $this->assertTrue(
+            UserNotification::where('user_id', $this->assessor->id)
+                ->where('type', 'registration_pending')
+                ->exists()
+        );
+        $this->assertFalse(
             UserNotification::where('user_id', $this->clerk->id)
                 ->where('type', 'registration_pending')
                 ->exists()
         );
 
-        // 5. Assessment Clerk inspects online documents during Pending_Intake, verifies clean ones, flags blurry Title, and returns to Taxpayer
+        // Assessment Clerk cannot edit, verify docs, or submit while awaiting Stage 1 Municipal Assessor review
         Sanctum::actingAs($this->clerk);
+        $this->patchJson("/api/applications/{$appId}", ['remarks' => 'Should be blocked'])->assertForbidden();
+        $this->patchJson("/api/applications/{$appId}/documents/Title", [
+            'uploadStatus' => 'Verified',
+        ])->assertForbidden();
 
-        // Clerk can verify clean online documents during Pending_Intake
+        // 5. Municipal Assessor inspects online documents during Pending_Assessor_Review, verifies Survey Plan, flags blurry Title, and returns to Taxpayer
+        Sanctum::actingAs($this->assessor);
+
         $this->patchJson("/api/applications/{$appId}/documents/Survey%20Plan", [
             'uploadStatus' => 'Verified',
             'reviewRemarks' => 'Clear approved survey plan.',
         ])->assertOk()
             ->assertJsonPath('uploadStatus', 'Verified');
 
-        // Clerk flags Title as Rejected with reason
         $this->patchJson("/api/applications/{$appId}/documents/Title", [
             'uploadStatus' => 'Rejected',
             'rejectionRemarks' => 'Scan of OCT is blurred and unreadable.',
         ])->assertOk()
             ->assertJsonPath('uploadStatus', 'Rejected');
 
-        // Clerk returns online submission to Taxpayer
-        $this->postJson("/api/applications/{$appId}/return-to-taxpayer", [
+        // Cannot approve for encoding while a document is flagged/rejected
+        $this->postJson("/api/applications/{$appId}/approve-documents")->assertStatus(422);
+
+        // Assessor returns online submission directly to Taxpayer (returnTarget = taxpayer)
+        $this->postJson("/api/applications/{$appId}/return", [
             'reason' => 'Please re-upload a clear copy of your OCT.',
         ])->assertOk()
-            ->assertJsonPath('status', ApplicationStatus::Returned->value);
+            ->assertJsonPath('status', ApplicationStatus::Returned->value)
+            ->assertJsonPath('returnTarget', 'taxpayer');
 
-        // 6. Taxpayer uploads v2 replacement and resubmits
+        // Clerk still cannot edit while the filing is returned to Taxpayer
+        Sanctum::actingAs($this->clerk);
+        $this->patchJson("/api/applications/{$appId}", ['remarks' => 'Still blocked'])->assertForbidden();
+
+        // 6. Taxpayer uploads v2 replacement and resubmits straight back to Municipal Assessor (Pending_Assessor_Review)
         Sanctum::actingAs($this->taxpayerUserA);
 
         $this->post("/api/portal/declarations/{$appId}/documents", [
@@ -263,9 +281,25 @@ class TaxpayerPortalDeclarationTest extends TestCase
             'correctionNotes' => 'Uploaded a clearer scan of the OCT.',
             'attested' => true,
         ])->assertOk()
-            ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
+            ->assertJsonPath('status', ApplicationStatus::PendingAssessorReview->value)
+            ->assertJsonPath('returnTarget', null);
 
-        // 7. Assessment Clerk completes Prior Record Check, encodes yearBuilt & BLGF PIN, verifies all docs, syncs appraisal & forwards to Assessor (Under_Review)
+        // 7. Municipal Assessor approves documents for Assessment Clerk encoding -> Pending_Intake
+        Sanctum::actingAs($this->assessor);
+        $this->postJson("/api/applications/{$appId}/approve-documents", [
+            'remarks' => 'Documents verified clear. Ready for Clerk encoding and appraisal.',
+        ])->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::PendingIntake->value)
+            ->assertJsonPath('verificationStatus', 'Verified')
+            ->assertJsonPath('docsApprovedByName', $this->assessor->full_name);
+
+        $this->assertTrue(
+            UserNotification::where('user_id', $this->clerk->id)
+                ->where('type', 'registration_pending')
+                ->exists()
+        );
+
+        // 8. Assessment Clerk completes Prior Record Check, encodes yearBuilt & BLGF PIN, syncs appraisal & submits to Assessor (Under_Review)
         Sanctum::actingAs($this->clerk);
         $this->patchJson("/api/applications/{$appId}", [
             'priorRecordSearchConfirmed' => true,
@@ -274,9 +308,11 @@ class TaxpayerPortalDeclarationTest extends TestCase
             ],
             'technical' => [
                 'yearBuilt' => 2019,
+                'mappingReference' => 'Sec. 002 / Map 01',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
             ],
         ])->assertOk();
-        $this->postJson("/api/applications/{$appId}/documents/verify-all")->assertOk();
         $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
 
         $this->postJson("/api/applications/{$appId}/submit")
@@ -284,7 +320,7 @@ class TaxpayerPortalDeclarationTest extends TestCase
             ->assertJsonPath('status', ApplicationStatus::UnderReview->value)
             ->assertJsonPath('verificationStatus', 'Verified');
 
-        // 8. Municipal Assessor reviews by exception and approves + issues Tax Declaration in one step
+        // 9. Municipal Assessor reviews by exception and approves + issues Tax Declaration in one step
         Sanctum::actingAs($this->assessor);
         $approvedRes = $this->postJson("/api/applications/{$appId}/approve", [
             'pin' => '026-20-0010-001-01',
@@ -296,11 +332,138 @@ class TaxpayerPortalDeclarationTest extends TestCase
 
         $this->assertNotEmpty($approvedRes->json('assessmentSummary.tdNumber'));
 
-        // 9. Taxpayer Portal reflects the issued Tax Declaration number
+        // 10. Taxpayer Portal reflects the issued Tax Declaration number
         Sanctum::actingAs($this->taxpayerUserA);
         $this->getJson("/api/portal/declarations/{$appId}")
             ->assertOk()
             ->assertJsonPath('assessmentSummary.tdNumber', $approvedRes->json('assessmentSummary.tdNumber'));
+    }
+
+    public function test_municipal_assessor_can_reject_taxpayer_submission_in_stage_one_without_entering_clerk_queue(): void
+    {
+        Sanctum::actingAs($this->taxpayerUserA);
+        $draft = $this->postJson('/api/portal/declarations', [
+            'property' => [
+                'titleType' => 'TCT',
+                'propertyKind' => 'Land',
+            ],
+        ])->assertCreated();
+        $appId = $draft->json('id');
+
+        foreach (['Title', 'Survey Plan'] as $docType) {
+            $this->post("/api/portal/declarations/{$appId}/documents", [
+                'type' => $docType,
+                'file' => UploadedFile::fake()->create(strtolower(str_replace(' ', '_', $docType)).'.pdf', 80, 'application/pdf'),
+            ])->assertCreated();
+        }
+
+        $this->postJson("/api/portal/declarations/{$appId}/submit", ['attested' => true])
+            ->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::PendingAssessorReview->value);
+
+        // Municipal Assessor rejects in Stage 1
+        Sanctum::actingAs($this->assessor);
+        $this->postJson("/api/applications/{$appId}/reject", [
+            'reason' => 'Submitted property lies outside the Municipality of Magarao jurisdiction.',
+        ])->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::Rejected->value);
+
+        $this->assertTrue(
+            UserNotification::where('user_id', $this->taxpayerUserA->id)
+                ->where('type', 'registration_denied')
+                ->exists()
+        );
+        $this->assertFalse(
+            UserNotification::where('user_id', $this->clerk->id)->exists()
+        );
+
+        $notices = $this->getJson("/api/applications/{$appId}/notices")->assertOk()->json();
+        $this->assertTrue(collect($notices)->contains(fn ($n) => str_contains($n['fileName'], 'REJECTION-NOTICE')));
+
+        // Clerk queue has 0 pendingIntake and Clerk cannot edit rejected filing
+        Sanctum::actingAs($this->clerk);
+        $this->getJson('/api/applications/summary')
+            ->assertOk()
+            ->assertJsonPath('pendingIntake', 0)
+            ->assertJsonPath('rejected', 1);
+        $this->patchJson("/api/applications/{$appId}", ['remarks' => 'Blocked'])->assertForbidden();
+    }
+
+    public function test_stage_two_return_to_clerk_keeps_taxpayer_portal_read_only_and_allows_clerk_fix(): void
+    {
+        Sanctum::actingAs($this->taxpayerUserA);
+        $draft = $this->postJson('/api/portal/declarations', [
+            'property' => [
+                'titleType' => 'TCT',
+                'titleNumber' => 'TCT-STAGE2-001',
+                'propertyKind' => 'Land',
+                'landClassification' => 'Residential',
+                'totalArea' => 220,
+                'areaUnit' => 'sq.m',
+            ],
+            'location' => [
+                'street' => 'Rizal St.',
+                'barangay' => 'Bell (Poblacion)',
+            ],
+            'technical' => [
+                'northBoundary' => 'Road',
+                'southBoundary' => 'Lot 2',
+                'eastBoundary' => 'Lot 3',
+                'westBoundary' => 'Lot 4',
+            ],
+        ])->assertCreated();
+        $appId = $draft->json('id');
+
+        foreach (['Title', 'Survey Plan'] as $docType) {
+            $this->post("/api/portal/declarations/{$appId}/documents", [
+                'type' => $docType,
+                'file' => UploadedFile::fake()->create(strtolower(str_replace(' ', '_', $docType)).'.pdf', 80, 'application/pdf'),
+            ])->assertCreated();
+        }
+        $this->postJson("/api/portal/declarations/{$appId}/submit", ['attested' => true])->assertOk();
+
+        Sanctum::actingAs($this->assessor);
+        $this->postJson("/api/applications/{$appId}/approve-documents")->assertOk();
+
+        Sanctum::actingAs($this->clerk);
+        $this->patchJson("/api/applications/{$appId}", [
+            'priorRecordSearchConfirmed' => true,
+            'property' => ['pin' => '026-20-0002-001-09'],
+            'technical' => [
+                'mappingReference' => 'Sec. 001 / Map 02',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
+            ],
+        ])->assertOk();
+        $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
+        $this->postJson("/api/applications/{$appId}/submit")->assertOk();
+
+        // Assessor returns encoded packet to Clerk (Stage 2 -> returnTarget = clerk)
+        Sanctum::actingAs($this->assessor);
+        $this->postJson("/api/applications/{$appId}/return", [
+            'reason' => 'Please verify east boundary spelling on the FAAS.',
+        ])->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::Returned->value)
+            ->assertJsonPath('returnTarget', 'clerk');
+
+        // Taxpayer cannot edit or resubmit while returned to Clerk
+        Sanctum::actingAs($this->taxpayerUserA);
+        $this->patchJson("/api/portal/declarations/{$appId}", ['remarks' => 'Blocked'])->assertForbidden();
+        $this->postJson("/api/portal/declarations/{$appId}/resubmit", [
+            'correctionNotes' => 'Should be blocked',
+            'attested' => true,
+        ])->assertForbidden();
+
+        // Clerk can edit and resubmit back to Under_Review
+        Sanctum::actingAs($this->clerk);
+        $this->patchJson("/api/applications/{$appId}", [
+            'technical' => ['eastBoundary' => 'Lot 3-A'],
+        ])->assertOk();
+        $this->postJson("/api/applications/{$appId}/resubmit", [
+            'correctionNotes' => 'Corrected east boundary to Lot 3-A.',
+        ])->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::UnderReview->value)
+            ->assertJsonPath('returnTarget', null);
     }
 
     public function test_unsubmitted_taxpayer_portal_draft_is_hidden_from_clerk_and_staff_until_submitted(): void
@@ -375,7 +538,7 @@ class TaxpayerPortalDeclarationTest extends TestCase
         $this->deleteJson("/api/applications/{$portalDraftId}")->assertForbidden();
         $this->postJson("/api/applications/{$portalDraftId}/assessment/sync-from-registration")->assertForbidden();
 
-        // Once Taxpayer A uploads required documents and submits, it transitions to Pending_Intake and becomes visible to Clerk
+        // Once Taxpayer A uploads required documents and submits, it transitions directly to Pending_Assessor_Review
         Sanctum::actingAs($this->taxpayerUserA);
         foreach (['Title', 'Survey Plan'] as $docType) {
             $this->post("/api/portal/declarations/{$portalDraftId}/documents", [
@@ -384,6 +547,27 @@ class TaxpayerPortalDeclarationTest extends TestCase
             ])->assertCreated();
         }
         $this->postJson("/api/portal/declarations/{$portalDraftId}/submit", ['attested' => true])
+            ->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::PendingAssessorReview->value);
+
+        // Municipal Assessor sees it in /api/reviews immediately
+        Sanctum::actingAs($this->assessor);
+        $reviewIds = collect($this->getJson('/api/reviews')->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertContains($portalDraftId, $reviewIds);
+        $this->getJson('/api/applications/summary')
+            ->assertOk()
+            ->assertJsonPath('total', 2)
+            ->assertJsonPath('draft', 1)
+            ->assertJsonPath('pendingAssessorReview', 1)
+            ->assertJsonPath('pendingIntake', 0);
+
+        // Clerk cannot edit until Assessor approves documents
+        Sanctum::actingAs($this->clerk);
+        $this->patchJson("/api/applications/{$portalDraftId}", ['remarks' => 'Should fail'])->assertForbidden();
+
+        // Once Assessor approves documents, it enters Clerk's Pending_Intake (For Clerk Encoding) queue
+        Sanctum::actingAs($this->assessor);
+        $this->postJson("/api/applications/{$portalDraftId}/approve-documents")
             ->assertOk()
             ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
 
@@ -395,6 +579,7 @@ class TaxpayerPortalDeclarationTest extends TestCase
             ->assertOk()
             ->assertJsonPath('total', 2)
             ->assertJsonPath('draft', 1)
+            ->assertJsonPath('pendingAssessorReview', 0)
             ->assertJsonPath('pendingIntake', 1);
     }
 }

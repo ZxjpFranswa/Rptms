@@ -2,6 +2,7 @@ import { useApi } from '@/composables/useApi'
 import { endpoints } from '@/services/api'
 import type { User } from '@/stores/auth'
 import type { PaginationMeta } from '@/stores/property'
+import { compressImageForUpload } from '@/utils/imageCompression'
 
 export type TaxpayerVerificationStatus =
   | 'Pending'
@@ -129,8 +130,9 @@ export async function resubmitVerificationIdApi(
   idFile: File,
   idDocumentType?: string,
 ): Promise<{ message: string; request: TaxpayerAccountRequest }> {
+  const preparedFile = await compressImageForUpload(idFile, { maxDimension: 2000, quality: 0.82 })
   const form = new FormData()
-  form.append('idFile', idFile)
+  form.append('idFile', preparedFile)
   if (idDocumentType) {
     form.append('idDocumentType', idDocumentType)
   }

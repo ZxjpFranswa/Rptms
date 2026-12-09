@@ -25,6 +25,15 @@
     @update:page="load"
     @update:sort="onSort"
   >
+    <template #toolbar-actions>
+      <router-link
+        to="/assessor/property-registry"
+        class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg transition"
+      >
+        Property Registry →
+      </router-link>
+    </template>
+
     <template #filters>
       <select
         v-if="mode === 'all'"
@@ -33,10 +42,11 @@
         class="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600"
         @change="load(1)"
       >
-        <option value="">All Statuses</option>
-        <option value="Under_Review">Under Review</option>
+        <option value="">All Queue Statuses</option>
+        <option value="Pending_Assessor_Review">Pending Assessor Review (Docs)</option>
+        <option value="Pending_Intake">For Clerk Encoding</option>
+        <option value="Under_Review">Under Review (Final Packet)</option>
         <option value="On_Hold">On Hold</option>
-        <option value="Active">Active</option>
         <option value="Returned">Returned</option>
         <option value="Rejected">Rejected</option>
         <option value="Draft">Draft</option>
@@ -48,8 +58,9 @@
         class="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600"
         @change="load(1)"
       >
-        <option value="">Under Review &amp; On Hold</option>
-        <option value="Under_Review">Under Review Only</option>
+        <option value="">All Pending (Docs &amp; Final Review)</option>
+        <option value="Pending_Assessor_Review">Document Pre-Review Only</option>
+        <option value="Under_Review">Final Packet Review Only</option>
         <option value="On_Hold">On Hold Only</option>
       </select>
 
@@ -102,7 +113,7 @@ const propertyStore = usePropertyStore()
 const currentPage = ref(1)
 const filters = reactive({
   search: '',
-  status: props.initialStatus,
+  status: props.initialStatus === 'Active' ? '' : props.initialStatus,
   barangay: '',
   propertyType: '',
   sortBy: 'updatedAt',
@@ -112,19 +123,19 @@ const filters = reactive({
 watch(
   () => [props.mode, props.initialStatus] as const,
   ([, nextStatus]) => {
-    filters.status = nextStatus
+    filters.status = nextStatus === 'Active' ? '' : nextStatus
     void load(1)
   },
 )
 
 const tableTitle = computed(() =>
-  props.mode === 'pending' ? 'Applications Awaiting Assessor Review' : 'All Property Registrations',
+  props.mode === 'pending' ? 'Applications Awaiting Assessor Review' : 'Registration Queue (In-Progress & Closed)',
 )
 
 const tableSubtitle = computed(() =>
   props.mode === 'pending'
-    ? 'Verify documents, confirm location and PIN, and approve, hold, or return submitted filings'
-    : 'Browse and inspect Active, Under Review, On Hold, and Returned property registration records',
+    ? 'Pre-review taxpayer documents (Approve for Clerk Encoding, Return, or Reject) and sign off on Clerk-encoded packets'
+    : 'In-progress, returned, and rejected filings — approved active properties are listed exclusively in the Property Registry',
 )
 
 const columns: Column[] = [
@@ -140,6 +151,11 @@ const columns: Column[] = [
 
 const actions: Action[] = [
   {
+    label: 'Review Docs',
+    primary: true,
+    when: (row) => row.status === 'Pending_Assessor_Review',
+  },
+  {
     label: 'Open Review',
     primary: true,
     when: (row) => row.status === 'Under_Review' || row.status === 'On_Hold',
@@ -147,14 +163,21 @@ const actions: Action[] = [
   {
     label: 'View Record',
     primary: true,
-    when: (row) => row.status !== 'Under_Review' && row.status !== 'On_Hold',
+    when: (row) =>
+      row.status !== 'Pending_Assessor_Review' &&
+      row.status !== 'Under_Review' &&
+      row.status !== 'On_Hold',
   },
 ]
 
 const rows = computed(() =>
   propertyStore.registrations.map((app) => ({
     ...app,
-    pinDisplay: app.property?.pin || 'Pending PIN',
+    barangay: app.barangay || (app.status === 'Pending_Assessor_Review' ? 'Pre-Encoding' : '—'),
+    pinDisplay:
+      app.status === 'Pending_Assessor_Review'
+        ? 'Pre-Encoding'
+        : app.property?.pin || 'Pending PIN',
     verificationStatus: app.verificationStatus || 'Unverified',
   })),
 )
@@ -179,6 +202,7 @@ const load = async (page = 1) => {
         per_page: props.perPage,
         search: filters.search,
         status: filters.status,
+        exclude_active: true,
         barangay: filters.barangay,
         property_type: filters.propertyType,
         sort_by: filters.sortBy,

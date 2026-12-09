@@ -71,6 +71,8 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('role:Assessment Clerk');
     Route::post('applications/{application}/return-to-taxpayer', [ApplicationController::class, 'returnToTaxpayer'])
         ->middleware('role:Assessment Clerk');
+    Route::post('applications/{application}/approve-documents', [ApplicationController::class, 'approveDocuments'])
+        ->middleware('role:Municipal Assessor');
     Route::post('applications/{application}/approve', [ApplicationController::class, 'approve'])
         ->middleware('role:Municipal Assessor');
     Route::post('applications/{application}/hold', [ApplicationController::class, 'hold'])
@@ -151,7 +153,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('applications/{application}/land-photos', [LandPhotoController::class, 'index'])
         ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
     Route::post('applications/{application}/land-photos', [LandPhotoController::class, 'store'])
-        ->middleware('role:Assessment Clerk,Municipal Assessor');
+        ->middleware(['role:Assessment Clerk,Municipal Assessor', 'throttle:uploads']);
     Route::get('applications/{application}/land-photos/{photo}', [LandPhotoController::class, 'show'])
         ->middleware('role:Assessment Clerk,Municipal Assessor,Administrator');
     Route::delete('applications/{application}/land-photos/{photo}', [LandPhotoController::class, 'destroy'])
@@ -159,9 +161,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Supporting Registration Documents
     Route::post('applications/{application}/documents', [DocumentController::class, 'store'])
-        ->middleware('role:Assessment Clerk');
+        ->middleware(['role:Assessment Clerk', 'throttle:uploads']);
     Route::post('applications/{application}/documents/verify-all', [DocumentController::class, 'verifyAll'])
-        ->middleware('role:Assessment Clerk');
+        ->middleware('role:Assessment Clerk,Municipal Assessor');
     Route::patch('applications/{application}/documents/{type}/meta', [DocumentController::class, 'updateMeta'])
         ->middleware('role:Assessment Clerk')
         ->where('type', '.*');
@@ -331,7 +333,8 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::delete('{application}', [TaxpayerDeclarationController::class, 'destroy']);
             Route::post('{application}/submit', [TaxpayerDeclarationController::class, 'submit']);
             Route::post('{application}/resubmit', [TaxpayerDeclarationController::class, 'resubmit']);
-            Route::post('{application}/documents', [TaxpayerDeclarationController::class, 'uploadDocument']);
+            Route::post('{application}/documents', [TaxpayerDeclarationController::class, 'uploadDocument'])
+                ->middleware('throttle:uploads');
             Route::patch('{application}/documents/{type}/meta', [TaxpayerDeclarationController::class, 'updateDocumentMeta'])
                 ->where('type', '.*');
             Route::get('{application}/documents/{type}', [TaxpayerDeclarationController::class, 'streamDocument'])

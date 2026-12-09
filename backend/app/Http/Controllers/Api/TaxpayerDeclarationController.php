@@ -16,8 +16,7 @@ use App\Services\DocumentStorageService;
 use App\Services\StoragePathResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class TaxpayerDeclarationController extends Controller
 {
@@ -26,6 +25,7 @@ class TaxpayerDeclarationController extends Controller
         private readonly ApplicationWorkflowService $workflow,
         private readonly DocumentStorageService $storage,
         private readonly AuditService $audit,
+        private readonly StoragePathResolver $paths,
     ) {}
 
     private function resolveTaxpayerOrFail(Request $request): Taxpayer
@@ -51,16 +51,58 @@ class TaxpayerDeclarationController extends Controller
             ->pluck('total', 'status');
 
         $draftCount = (int) ($counts[ApplicationStatus::Draft->value] ?? 0);
-        $returnedCount = (int) ($counts[ApplicationStatus::Returned->value] ?? 0);
+        $pendingAssessorReviewCount = (int) ($counts[ApplicationStatus::PendingAssessorReview->value] ?? 0);
         $pendingIntakeCount = (int) ($counts[ApplicationStatus::PendingIntake->value] ?? 0);
         $underReviewCount = (int) ($counts[ApplicationStatus::UnderReview->value] ?? 0);
         $onHoldCount = (int) ($counts[ApplicationStatus::OnHold->value] ?? 0);
         $activeCount = (int) ($counts[ApplicationStatus::Active->value] ?? 0);
         $rejectedCount = (int) ($counts[ApplicationStatus::Rejected->value] ?? 0);
 
+        $returnedForTaxpayerCount = (clone $baseQuery)
+            ->where('status', ApplicationStatus::Returned->value)
+            ->where(function ($q) {
+                $q->whereNull('return_target')->orWhere('return_target', '!=', 'clerk');
+            })
+            ->count();
+
+        $returnedForClerkCount = (clone $baseQuery)
+            ->where('status', ApplicationStatus::Returned->value)
+            ->where('return_target', 'clerk')
+            ->count();
+
         $query = (clone $baseQuery)->with($this->applications->eagerRelations());
 
-        if ($status = trim((string) $request->query('status', ''))) {
+        if ($bucket = trim((string) $request->query('bucket', ''))) {
+            if ($bucket === 'action') {
+                $query->where(function ($q) {
+                    $q->where('status', ApplicationStatus::Draft->value)
+                        ->orWhere(function ($ret) {
+                            $ret->where('status', ApplicationStatus::Returned->value)
+                                ->where(function ($rt) {
+                                    $rt->whereNull('return_target')
+                                        ->orWhere('return_target', '!=', 'clerk');
+                                });
+                        });
+                });
+            } elseif ($bucket === 'review') {
+                $query->where(function ($q) {
+                    $q->whereIn('status', [
+                        ApplicationStatus::PendingAssessorReview->value,
+                        ApplicationStatus::PendingIntake->value,
+                        ApplicationStatus::UnderReview->value,
+                        ApplicationStatus::OnHold->value,
+                    ])->orWhere(function ($ret) {
+                        $ret->where('status', ApplicationStatus::Returned->value)
+                            ->where('return_target', 'clerk');
+                    });
+                });
+            } elseif ($bucket === 'completed') {
+                $query->whereIn('status', [
+                    ApplicationStatus::Active->value,
+                    ApplicationStatus::Rejected->value,
+                ]);
+            }
+        } elseif ($status = trim((string) $request->query('status', ''))) {
             $statuses = array_filter(array_map('trim', explode(',', $status)));
             if (count($statuses) === 1) {
                 $query->where('status', $statuses[0]);
@@ -96,11 +138,12 @@ class TaxpayerDeclarationController extends Controller
             ],
             'summary' => [
                 'total' => (int) $counts->sum(),
-                'actionRequired' => $draftCount + $returnedCount,
-                'awaitingReview' => $pendingIntakeCount + $underReviewCount + $onHoldCount,
+                'actionRequired' => $draftCount + $returnedForTaxpayerCount,
+                'awaitingReview' => $pendingAssessorReviewCount + $pendingIntakeCount + $underReviewCount + $onHoldCount + $returnedForClerkCount,
                 'completed' => $activeCount + $rejectedCount,
                 'draft' => $draftCount,
-                'returned' => $returnedCount,
+                'returned' => $returnedForTaxpayerCount,
+                'pendingAssessorReview' => $pendingAssessorReviewCount,
                 'pendingIntake' => $pendingIntakeCount,
                 'underReview' => $underReviewCount,
                 'onHold' => $onHoldCount,
@@ -243,7 +286,7 @@ class TaxpayerDeclarationController extends Controller
         );
     }
 
-    public function streamDocument(Request $request, Application $application, string $type): StreamedResponse|JsonResponse
+    public function streamDocument(Request $request, Application $application, string $type): Response
     {
         $this->authorize('view', $application);
 
@@ -253,19 +296,15 @@ class TaxpayerDeclarationController extends Controller
             ->where('is_current', true)
             ->firstOrFail();
 
-        if (! $document->storage_path || ! Storage::disk('local')->exists($document->storage_path)) {
+        if (! $document->storage_path || ! $this->paths->documentsDisk()->exists($document->storage_path)) {
             return response()->json(['message' => 'File not found.'], 404);
         }
 
-        $safeName = StoragePathResolver::sanitizeDownloadName($document->file_name, 'document');
-
-        return Storage::disk('local')->response(
+        return $this->paths->streamFileResponse(
             $document->storage_path,
-            $safeName,
-            [
-                'Content-Type' => $document->mime_type ?? 'application/octet-stream',
-                'X-Content-Type-Options' => 'nosniff',
-            ],
+            $document->file_name,
+            $document->mime_type ?? 'application/octet-stream',
+            'document',
         );
     }
 

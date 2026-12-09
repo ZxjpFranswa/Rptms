@@ -12,6 +12,7 @@ use App\Models\Application;
 use App\Models\ApplicationDocument;
 use App\Models\ApplicationLocation;
 use App\Models\ApplicationPropertyDetail;
+use App\Models\ApplicationTechnicalData;
 use App\Models\AuditLog;
 use App\Models\Property;
 use App\Models\Taxpayer;
@@ -190,6 +191,9 @@ class ApplicationWorkflowTest extends TestCase
                 'southBoundary' => 'Lot 18 (Santos)',
                 'eastBoundary' => 'Barangay Road',
                 'westBoundary' => 'Barobaybay Creek',
+                'mappingReference' => 'Sec. 001 / Map 04',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
             ],
         ]);
 
@@ -305,6 +309,9 @@ class ApplicationWorkflowTest extends TestCase
                 'southBoundary' => 'Lot 22',
                 'eastBoundary' => 'Lot 20',
                 'westBoundary' => 'Lot 19',
+                'mappingReference' => 'Sec. 002 / Map 01',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
             ],
         ])->assertCreated()
             ->assertJsonPath('isOwnerDeclarant', false)
@@ -671,6 +678,61 @@ class ApplicationWorkflowTest extends TestCase
             ->assertJsonPath('meta.total', 3);
     }
 
+    public function test_exclude_active_filter_and_summary_queue_total_keep_active_properties_in_registry_only(): void
+    {
+        $approvedApp = $this->createUnderReviewApplicationWithDocs(pin: '026-20-0002-001-71', titleType: 'TCT');
+        $queueApp = $this->createUnderReviewApplicationWithDocs(pin: '026-20-0002-001-72', titleType: 'TCT');
+        $queueApp->propertyDetail()->update(['title_number' => 'TCT-2026-998']);
+
+        Sanctum::actingAs($this->assessor);
+
+        // Verify required documents on approvedApp and approve -> becomes Active + creates Property Registry record
+        $this->patchJson("/api/applications/{$approvedApp->id}/documents/Survey%20Plan", [
+            'uploadStatus' => 'Verified',
+        ])->assertOk();
+        $this->patchJson("/api/applications/{$approvedApp->id}/documents/Title", [
+            'uploadStatus' => 'Verified',
+        ])->assertOk();
+
+        $this->postJson("/api/applications/{$approvedApp->id}/approve", [
+            'remarks' => 'Approved for Property Registry',
+            'pin' => '026-20-0002-001-71',
+        ])->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::Active->value);
+
+        // Registration queue query (exclude_active=1) hides Active records and only returns non-active queue items
+        Sanctum::actingAs($this->clerk);
+        $queueIds = collect(
+            $this->getJson('/api/applications?exclude_active=1')->assertOk()->json('data'),
+        )->pluck('id')->all();
+
+        $this->assertContains($queueApp->id, $queueIds);
+        $this->assertNotContains($approvedApp->id, $queueIds);
+
+        // Explicitly asking for status=Active alongside exclude_active=1 returns empty
+        $this->getJson('/api/applications?exclude_active=1&status=Active')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+
+        // Summary reports total=2, active=1, queueTotal=1, activeProperties=1
+        $this->getJson('/api/applications/summary')
+            ->assertOk()
+            ->assertJsonPath('total', 2)
+            ->assertJsonPath('active', 1)
+            ->assertJsonPath('queueTotal', 1)
+            ->assertJsonPath('activeProperties', 1);
+
+        // Official Property Registry lists the Active property, and origin filing detail remains readable
+        $this->getJson('/api/properties?record_status=Active')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.pin', '026-20-0002-001-71');
+
+        $this->getJson("/api/applications/{$approvedApp->id}")
+            ->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::Active->value);
+    }
+
     private function createUnderReviewApplicationWithDocs(?string $pin, string $titleType): Application
     {
         $tp = Taxpayer::create([
@@ -688,6 +750,7 @@ class ApplicationWorkflowTest extends TestCase
             'status' => ApplicationStatus::UnderReview,
             'verification_status' => 'Unverified',
             'intake_completeness' => 'Complete',
+            'prior_record_search_confirmed' => true,
             'checklist_version' => 2,
             'created_by' => $this->clerk->id,
         ]);
@@ -711,6 +774,17 @@ class ApplicationWorkflowTest extends TestCase
             'municipality' => 'Magarao',
             'province' => 'Camarines Sur',
             'zip' => '4403',
+        ]);
+
+        ApplicationTechnicalData::create([
+            'application_id' => $app->id,
+            'north_boundary' => 'Rizal St.',
+            'south_boundary' => 'Lot 2',
+            'east_boundary' => 'Lot 3',
+            'west_boundary' => 'Lot 4',
+            'mapping_reference' => 'Sec. 001 / Map 01',
+            'ocular_inspection_date' => now()->toDateString(),
+            'boundaries_verified' => true,
         ]);
 
         foreach (['Survey Plan', 'Title'] as $type) {

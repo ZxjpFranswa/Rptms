@@ -2,9 +2,9 @@
   <div class="p-4 sm:p-6 space-y-5">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
-        <h2 class="text-xl font-bold text-gray-900 dark:text-white">Property Registrations</h2>
+        <h2 class="text-xl font-bold text-gray-900 dark:text-white">Registration Queue</h2>
         <p class="text-sm text-gray-600 dark:text-gray-400 mt-0.5">
-          {{ summary.underReview }} under review · {{ summary.onHold }} on hold · {{ summary.active }} active · {{ summary.returned }} returned<template v-if="summary.rejected > 0"> · {{ summary.rejected }} rejected</template>
+          {{ summary.pendingAssessorReview ?? 0 }} doc pre-review · {{ summary.underReview }} final packet review · {{ summary.onHold }} on hold · {{ summary.pendingIntake ?? 0 }} with clerk · {{ summary.returned }} returned<template v-if="summary.rejected > 0"> · {{ summary.rejected }} rejected</template>
         </p>
       </div>
 
@@ -26,7 +26,7 @@
           ]"
           @click="switchTab('pending')"
         >
-          Pending Review ({{ summary.underReview + summary.onHold }})
+          Pending Review ({{ (summary.pendingAssessorReview ?? 0) + summary.underReview + summary.onHold }})
         </button>
         <button
           type="button"
@@ -40,7 +40,7 @@
           ]"
           @click="switchTab('all')"
         >
-          All Registrations ({{ summary.total }})
+          All Queue Filings ({{ queueTotal }})
         </button>
       </div>
     </div>
@@ -64,8 +64,24 @@ const router = useRouter()
 const propertyStore = usePropertyStore()
 
 const activeTab = ref<'pending' | 'all'>(route.query.tab === 'all' ? 'all' : 'pending')
-const initialStatus = computed(() => (typeof route.query.status === 'string' ? route.query.status : ''))
+const initialStatus = computed(() => {
+  const raw = typeof route.query.status === 'string' ? route.query.status : ''
+  return raw === 'Active' ? '' : raw
+})
 const summary = computed(() => propertyStore.summary)
+const queueTotal = computed(
+  () => summary.value.queueTotal ?? Math.max(0, summary.value.total - summary.value.active),
+)
+
+watch(
+  () => route.query.status,
+  (status) => {
+    if (status === 'Active') {
+      void router.replace({ path: '/assessor/property-registry', query: { record_status: 'Active' } })
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   () => route.query.tab,

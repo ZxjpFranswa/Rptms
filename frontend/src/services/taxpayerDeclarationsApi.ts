@@ -2,6 +2,7 @@ import { useApi } from '@/composables/useApi'
 import type { PaginationMeta, PropertyApplication, PropertyDocument } from '@/stores/property'
 import type { DocumentUploadMeta } from '@/services/documentsApi'
 import { inferMimeType } from '@/utils/documents'
+import { compressImageForUpload } from '@/utils/imageCompression'
 
 export interface TaxpayerDeclarationSummary {
   total: number
@@ -10,6 +11,7 @@ export interface TaxpayerDeclarationSummary {
   completed: number
   draft: number
   returned: number
+  pendingAssessorReview?: number
   pendingIntake: number
   underReview: number
   onHold: number
@@ -53,6 +55,7 @@ interface RawTaxpayerDeclarationsResponse {
 
 export async function fetchMyDeclarationsApi(params?: {
   status?: string
+  bucket?: 'action' | 'review' | 'completed'
   search?: string
   page?: number
   per_page?: number
@@ -60,6 +63,7 @@ export async function fetchMyDeclarationsApi(params?: {
   const { data } = await useApi().get<RawTaxpayerDeclarationsResponse>('/portal/declarations', {
     params: {
       status: params?.status || undefined,
+      bucket: params?.bucket || undefined,
       search: params?.search || undefined,
       page: params?.page || 1,
       per_page: params?.per_page || 15,
@@ -132,9 +136,10 @@ export async function uploadMyDeclarationDocumentApi(
   meta?: DocumentUploadMeta,
   onProgress?: (percent: number) => void,
 ): Promise<PropertyDocument> {
+  const preparedFile = await compressImageForUpload(file, { maxDimension: 2000, quality: 0.82 })
   const form = new FormData()
   form.append('type', type)
-  form.append('file', file)
+  form.append('file', preparedFile)
   if (meta?.documentRefNo) form.append('documentRefNo', meta.documentRefNo)
   if (meta?.issuedDate) form.append('issuedDate', meta.issuedDate)
   if (meta?.isCertifiedTrueCopy !== undefined) {
@@ -147,7 +152,7 @@ export async function uploadMyDeclarationDocumentApi(
     {
       onUploadProgress: (progressEvent) => {
         if (!onProgress) return
-        const total = progressEvent.total || file.size || 0
+        const total = progressEvent.total || preparedFile.size || 0
         if (total > 0) {
           onProgress(Math.min(99, Math.round((progressEvent.loaded * 100) / total)))
         }

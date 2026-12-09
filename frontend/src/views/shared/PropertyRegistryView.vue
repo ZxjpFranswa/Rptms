@@ -103,7 +103,7 @@
               </td>
             </tr>
             <tr
-              v-for="item in records"
+              v-for="(item, index) in records"
               :key="item.id"
               class="hover:bg-gray-50 dark:hover:bg-gray-700/40 transition cursor-pointer"
               @click="selected = item"
@@ -159,20 +159,74 @@
                 <span v-else class="text-gray-400">Pending Appraisal</span>
               </td>
               <td class="px-4 py-3 text-right whitespace-nowrap" @click.stop>
-                <button
-                  type="button"
-                  class="text-xs font-semibold text-primary-700 dark:text-primary-400 hover:underline mr-3"
-                  @click="selected = item"
-                >
-                  Inspect
-                </button>
-                <router-link
-                  v-if="item.originApplicationId && assessmentRouteBase"
-                  :to="{ path: assessmentRouteBase, query: { applicationId: item.originApplicationId } }"
-                  class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                >
-                  Appraisal →
-                </router-link>
+                <Menu as="div" class="relative inline-block text-left">
+                  <MenuButton
+                    aria-label="Property actions"
+                    class="p-1.5 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition inline-flex"
+                  >
+                    <EllipsisVerticalIcon class="w-5 h-5" />
+                  </MenuButton>
+                  <transition
+                    enter-active-class="transition duration-100 ease-out"
+                    enter-from-class="transform scale-95 opacity-0"
+                    enter-to-class="transform scale-100 opacity-100"
+                    leave-active-class="transition duration-75 ease-in"
+                    leave-from-class="transform scale-100 opacity-100"
+                    leave-to-class="transform scale-95 opacity-0"
+                  >
+                    <MenuItems
+                      :class="[
+                        'absolute right-0 z-30 w-52 rounded-xl bg-white dark:bg-gray-800 shadow-xl ring-1 ring-black/10 dark:ring-white/10 focus:outline-none py-1',
+                        index >= records.length - 2 && records.length > 2
+                          ? 'bottom-full mb-1.5 origin-bottom-right'
+                          : 'top-full mt-1.5 origin-top-right',
+                      ]"
+                    >
+                      <MenuItem v-slot="{ active }">
+                        <button
+                          type="button"
+                          :class="[
+                            active ? 'bg-gray-100 dark:bg-gray-700' : '',
+                            'block w-full px-4 py-2 text-left text-sm font-medium text-gray-700 dark:text-gray-200 transition',
+                          ]"
+                          @click="selected = item"
+                        >
+                          Inspect Record
+                        </button>
+                      </MenuItem>
+                      <MenuItem
+                        v-if="item.originApplicationId && originApplicationRouteFor(item)"
+                        v-slot="{ active }"
+                      >
+                        <button
+                          type="button"
+                          :class="[
+                            active ? 'bg-gray-100 dark:bg-gray-700' : '',
+                            'block w-full px-4 py-2 text-left text-sm font-medium text-gray-700 dark:text-gray-200 transition',
+                          ]"
+                          @click="router.push(originApplicationRouteFor(item))"
+                        >
+                          View Origin Filing
+                        </button>
+                      </MenuItem>
+                      <MenuItem
+                        v-if="item.originApplicationId && assessmentRouteBase"
+                        v-slot="{ active }"
+                      >
+                        <button
+                          type="button"
+                          :class="[
+                            active ? 'bg-gray-100 dark:bg-gray-700' : '',
+                            'block w-full px-4 py-2 text-left text-sm font-medium text-emerald-700 dark:text-emerald-400 transition',
+                          ]"
+                          @click="router.push({ path: assessmentRouteBase, query: { applicationId: item.originApplicationId } })"
+                        >
+                          Open Appraisal &amp; Assessment
+                        </button>
+                      </MenuItem>
+                    </MenuItems>
+                  </transition>
+                </Menu>
               </td>
             </tr>
           </tbody>
@@ -282,7 +336,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/vue'
+import { EllipsisVerticalIcon } from '@heroicons/vue/24/outline'
 import { useAuthStore } from '@/stores/auth'
 import { fetchPropertiesPaginated, type PropertyMasterRecord } from '@/services/propertiesApi'
 import { parseApiError } from '@/services/apiError'
@@ -291,7 +348,15 @@ import { formatAreaDisplay, PROPERTY_TYPES } from '@/constants/documents'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import InfoField from '@/components/review/InfoField.vue'
 
+const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
+
+const VALID_RECORD_STATUSES = new Set(['Active', 'On_Hold', 'Superseded', 'Retired'])
+const queryRecordStatus = () => {
+  const raw = typeof route.query.record_status === 'string' ? route.query.record_status : ''
+  return VALID_RECORD_STATUSES.has(raw) ? raw : ''
+}
 
 const records = ref<PropertyMasterRecord[]>([])
 const selected = ref<PropertyMasterRecord | null>(null)
@@ -302,9 +367,20 @@ const filters = reactive({
   search: '',
   barangay: '',
   classification: '',
-  recordStatus: '',
+  recordStatus: queryRecordStatus(),
   taxabilityStatus: '',
 })
+
+watch(
+  () => route.query.record_status,
+  () => {
+    const next = queryRecordStatus()
+    if (filters.recordStatus !== next) {
+      filters.recordStatus = next
+      void load(1)
+    }
+  },
+)
 
 const assessmentRouteBase = computed(() => {
   const role = authStore.currentUser?.role
@@ -313,13 +389,15 @@ const assessmentRouteBase = computed(() => {
   return ''
 })
 
-const originApplicationRoute = computed(() => {
-  if (!selected.value?.originApplicationId) return ''
+const originApplicationRouteFor = (item: PropertyMasterRecord | null) => {
+  if (!item?.originApplicationId) return ''
   const role = authStore.currentUser?.role
-  if (role === 'Assessment Clerk') return `/clerk/properties/${selected.value.originApplicationId}`
-  if (role === 'Municipal Assessor') return `/assessor/review/${selected.value.originApplicationId}`
+  if (role === 'Assessment Clerk') return `/clerk/properties/${item.originApplicationId}`
+  if (role === 'Municipal Assessor') return `/assessor/review/${item.originApplicationId}`
   return ''
-})
+}
+
+const originApplicationRoute = computed(() => originApplicationRouteFor(selected.value))
 
 const peso = (val: number | string) =>
   new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', maximumFractionDigits: 2 }).format(

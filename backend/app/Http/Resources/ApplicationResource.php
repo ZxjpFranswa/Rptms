@@ -17,6 +17,7 @@ class ApplicationResource extends JsonResource
         $technical = $this->relationLoaded('technicalData') ? $this->technicalData : null;
         $creator = $this->relationLoaded('creator') ? $this->creator : null;
         $reviewer = $this->relationLoaded('reviewer') ? $this->reviewer : null;
+        $docsApprover = $this->relationLoaded('docsApprover') ? $this->docsApprover : null;
         $assessment = $this->relationLoaded('assessment') ? $this->assessment : null;
 
         $docsRelation = $this->relationLoaded('currentDocuments')
@@ -85,12 +86,15 @@ class ApplicationResource extends JsonResource
             'verificationStatus' => $this->verification_status,
             'intakeCompleteness' => $this->intake_completeness ?? 'Incomplete',
             'returnCount' => (int) ($this->return_count ?? 0),
+            'returnTarget' => $this->return_target,
             'createdByName' => $creator?->full_name,
             'reviewedByName' => $reviewer?->full_name,
+            'docsApprovedByName' => $docsApprover?->full_name,
             'submittedAt' => $this->submitted_at?->toIso8601String(),
             'taxpayerSubmittedAt' => $this->taxpayer_submitted_at?->toIso8601String(),
             'taxpayerAttestedAt' => $this->taxpayer_attested_at?->toIso8601String(),
             'reviewedAt' => $this->reviewed_at?->toIso8601String(),
+            'docsApprovedAt' => $this->docs_approved_at?->toIso8601String(),
             'approvedAt' => $this->approved_at?->toIso8601String(),
             'rejectedAt' => $this->rejected_at?->toIso8601String(),
             'heldAt' => $this->held_at?->toIso8601String(),

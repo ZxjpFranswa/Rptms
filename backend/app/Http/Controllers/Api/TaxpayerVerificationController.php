@@ -12,15 +12,15 @@ use App\Services\TaxpayerMatchingService;
 use App\Services\TaxpayerVerificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class TaxpayerVerificationController extends Controller
 {
     public function __construct(
         private readonly TaxpayerVerificationService $verifications,
         private readonly TaxpayerMatchingService $matcher,
+        private readonly StoragePathResolver $paths,
     ) {}
 
     public function summary(): JsonResponse
@@ -88,21 +88,17 @@ class TaxpayerVerificationController extends Controller
         return response()->json($this->matcher->evaluate($verification));
     }
 
-    public function streamIdDocument(TaxpayerAccountRequest $verification): StreamedResponse|JsonResponse
+    public function streamIdDocument(TaxpayerAccountRequest $verification): Response
     {
-        if (! $verification->id_storage_path || ! Storage::disk('local')->exists($verification->id_storage_path)) {
+        if (! $verification->id_storage_path || ! $this->paths->documentsDisk()->exists($verification->id_storage_path)) {
             return response()->json(['message' => 'Verification ID file not found.'], 404);
         }
 
-        $safeName = StoragePathResolver::sanitizeDownloadName($verification->id_file_name, 'government_id');
-
-        return Storage::disk('local')->response(
+        return $this->paths->streamFileResponse(
             $verification->id_storage_path,
-            $safeName,
-            [
-                'Content-Type' => $verification->id_mime_type ?: 'application/octet-stream',
-                'X-Content-Type-Options' => 'nosniff',
-            ],
+            $verification->id_file_name,
+            $verification->id_mime_type ?: 'application/octet-stream',
+            'government_id',
         );
     }
 

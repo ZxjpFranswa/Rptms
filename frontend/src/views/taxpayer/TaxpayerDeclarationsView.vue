@@ -89,7 +89,7 @@
           <span class="text-2xl font-extrabold text-gray-900 dark:text-white">{{ summary.awaitingReview }}</span>
         </div>
         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
-          {{ summary.pendingIntake }} Pending Intake · {{ summary.underReview + summary.onHold }} With Assessor
+          {{ summary.pendingAssessorReview ?? 0 }} Assessor Doc Review · {{ summary.pendingIntake }} Clerk Encoding · {{ summary.underReview + summary.onHold }} Final Review
         </p>
       </button>
 
@@ -212,7 +212,7 @@
         :key="app.id"
         class="bg-white dark:bg-gray-800 rounded-xl border shadow-sm p-5 space-y-3.5 transition hover:shadow-md"
         :class="
-          app.status === 'Returned'
+          app.status === 'Returned' && app.returnTarget !== 'clerk'
             ? 'border-amber-300 dark:border-amber-700'
             : 'border-gray-200 dark:border-gray-700'
         "
@@ -223,18 +223,18 @@
               <span class="font-mono font-bold text-sm sm:text-base text-primary-900 dark:text-white">
                 {{ app.intakeRef }}
               </span>
-              <StatusBadge :status="app.status" :label="friendlyStatusLabel(app.status)" />
+              <StatusBadge :status="app.status" :label="friendlyStatusLabel(app.status, app.returnTarget)" />
               <span
-                v-if="app.status === 'Draft' || app.status === 'Returned'"
+                v-if="app.status === 'Draft' || (app.status === 'Returned' && app.returnTarget !== 'clerk')"
                 class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200"
               >
                 Action Required
               </span>
               <span
-                v-else-if="app.status === 'Pending_Intake' || app.status === 'Under_Review' || app.status === 'On_Hold'"
+                v-else-if="app.status === 'Pending_Assessor_Review' || app.status === 'Pending_Intake' || app.status === 'Under_Review' || app.status === 'On_Hold' || (app.status === 'Returned' && app.returnTarget === 'clerk')"
                 class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
               >
-                Awaiting Office Review
+                In Office Processing
               </span>
             </div>
 
@@ -279,7 +279,7 @@
 
         <!-- Latest Remarks Callout -->
         <div
-          v-if="app.remarks && (app.status === 'Returned' || app.status === 'Rejected' || app.status === 'On_Hold')"
+          v-if="app.remarks && ((app.status === 'Returned' && app.returnTarget !== 'clerk') || app.status === 'Rejected' || app.status === 'On_Hold')"
           class="p-3 rounded-lg text-xs border"
           :class="
             app.status === 'Returned'
@@ -308,7 +308,7 @@
             </router-link>
 
             <router-link
-              v-if="app.status === 'Returned'"
+              v-if="app.status === 'Returned' && app.returnTarget !== 'clerk'"
               :to="{ path: '/taxpayer/declarations/new', query: { edit: app.id, step: '3' } }"
               class="px-3.5 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition"
             >
@@ -422,6 +422,7 @@ const summary = ref<TaxpayerDeclarationSummary>({
   completed: 0,
   draft: 0,
   returned: 0,
+  pendingAssessorReview: 0,
   pendingIntake: 0,
   underReview: 0,
   onHold: 0,
@@ -436,13 +437,6 @@ const filterButtons: { key: FilterMode; label: string }[] = [
   { key: 'completed', label: 'Completed' },
 ]
 
-const statusParamForFilter = (mode: FilterMode): string | undefined => {
-  if (mode === 'action') return 'Draft,Returned'
-  if (mode === 'review') return 'Pending_Intake,Under_Review,On_Hold'
-  if (mode === 'completed') return 'Active,Rejected'
-  return undefined
-}
-
 const loadDeclarations = async (page = 1) => {
   loading.value = true
   loadError.value = ''
@@ -451,7 +445,7 @@ const loadDeclarations = async (page = 1) => {
     const res = await fetchMyDeclarationsApi({
       page,
       per_page: 15,
-      status: statusParamForFilter(activeFilter.value),
+      bucket: activeFilter.value === 'all' ? undefined : activeFilter.value,
       search: searchQuery.value.trim() || undefined,
     })
     declarations.value = res.data
@@ -507,16 +501,18 @@ const docStatsFor = (app: PropertyApplication) =>
     requiredOverride: app.requiredDocuments,
   })
 
-const friendlyStatusLabel = (status: string): string => {
+const friendlyStatusLabel = (status: string, returnTarget?: string | null): string => {
   switch (status) {
+    case 'Pending_Assessor_Review':
+      return 'Under Assessor Document Review'
     case 'Pending_Intake':
-      return 'Pending Clerk Intake'
+      return 'Documents Approved — For Clerk Encoding'
     case 'Under_Review':
-      return 'Under Assessor Review'
+      return 'Final Assessor Review'
     case 'On_Hold':
       return 'On Hold (Verification)'
     case 'Returned':
-      return 'Returned for Correction'
+      return returnTarget === 'clerk' ? 'Office Updating Encoded Details' : 'Returned for Correction'
     case 'Active':
       return 'Approved & Active'
     default:

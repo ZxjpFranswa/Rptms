@@ -78,13 +78,12 @@ export function useClerkPropertyActions() {
     actionBusy.value = true
     const app = submitTarget.value
     try {
-      if (app.status === 'Pending_Intake') {
-        await propertyStore.fastTrackApplication(app.id)
-        toast.success(`${app.intakeRef} verified and forwarded to the Municipal Assessor.`)
-      } else {
-        await propertyStore.submitDraft(app.id)
-        toast.success(`${app.intakeRef} submitted for Municipal Assessor review.`)
-      }
+      await propertyStore.submitDraft(app.id)
+      toast.success(
+        app.status === 'Pending_Intake'
+          ? `${app.intakeRef} encoded packet submitted for Municipal Assessor final sign-off.`
+          : `${app.intakeRef} submitted for Municipal Assessor review.`,
+      )
       submitTarget.value = null
       await runRefresh()
     } catch (e) {
@@ -154,11 +153,13 @@ export function useClerkPropertyActions() {
         goToView(app)
         break
       case 'Continue Draft':
+      case 'Encode & Appraise':
       case 'Review Intake':
       case 'Edit':
         goToEdit(app)
         break
       case 'Submit':
+      case 'Submit Encoded Packet':
       case 'Forward to Assessor':
       case 'Fast-Track to Assessor':
         openSubmitConfirm(app)
@@ -178,16 +179,19 @@ export function useClerkPropertyActions() {
     }
   }
 
+  const isClerkReturned = (row: Record<string, unknown>) =>
+    row.status === 'Returned' &&
+    (row as unknown as PropertyApplication).returnTarget !== 'taxpayer'
+
   const clerkTableActions: Action[] = [
     { label: 'View', primary: true },
-    { label: 'Review Intake', when: (row) => row.status === 'Pending_Intake' },
+    { label: 'Encode & Appraise', when: (row) => row.status === 'Pending_Intake' },
     {
-      label: 'Forward to Assessor',
+      label: 'Submit Encoded Packet',
       when: (row) =>
         row.status === 'Pending_Intake' &&
         (row as unknown as PropertyApplication).assessmentSummary?.status === 'Draft',
     },
-    { label: 'Return to Taxpayer', color: 'warning', when: (row) => row.status === 'Pending_Intake' },
     { label: 'Continue Draft', when: (row) => row.status === 'Draft' },
     {
       label: 'Submit',
@@ -195,12 +199,12 @@ export function useClerkPropertyActions() {
         row.status === 'Draft' &&
         (row as unknown as PropertyApplication).assessmentSummary?.status === 'Draft',
     },
-    { label: 'Edit', when: (row) => row.status === 'Returned' },
-    { label: 'Resubmit', color: 'warning', when: (row) => row.status === 'Returned' },
+    { label: 'Edit', when: (row) => isClerkReturned(row) },
+    { label: 'Resubmit', color: 'warning', when: (row) => isClerkReturned(row) },
     {
       label: 'Upload Docs',
       when: (row) =>
-        row.status === 'Returned' || row.status === 'Draft' || row.status === 'Pending_Intake',
+        isClerkReturned(row) || row.status === 'Draft' || row.status === 'Pending_Intake',
     },
     {
       label: 'Discard Draft',

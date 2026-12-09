@@ -43,9 +43,9 @@
         <div class="max-w-lg mx-auto text-left p-4 rounded-xl bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 space-y-2 text-xs sm:text-sm text-gray-700 dark:text-gray-300">
           <p class="font-bold text-gray-900 dark:text-white">What happens next:</p>
           <ol class="list-decimal list-inside space-y-1.5">
-            <li>An <strong>Assessment Clerk</strong> will review your uploaded supporting documents and encode your property details (title, area, location, boundaries, buildings, and plants/trees).</li>
-            <li>If any document is unclear or missing, you will be notified in your portal and can upload replacements online.</li>
-            <li>Once intake checks pass, your declaration will be forwarded to the <strong>Municipal Assessor</strong> for final verification and official PIN assignment.</li>
+            <li>The <strong>Municipal Assessor</strong> will review your submitted supporting documents first (Approve for Clerk encoding, Return for clearer scans, or Reject).</li>
+            <li>If any document is unclear or incomplete, you will be notified in your portal and can upload replacements directly back to the Municipal Assessor.</li>
+            <li>Once your documents are approved, an <strong>Assessment Clerk</strong> will encode your property details, assign your BLGF PIN, and compute the appraisal before final Tax Declaration issuance.</li>
           </ol>
         </div>
 
@@ -76,10 +76,26 @@
               Declaration {{ lockedApplication.intakeRef }} Is Currently Locked
             </h2>
             <p class="text-sm text-gray-600 dark:text-gray-300 mt-1">
-              You can only edit details or upload documents while a declaration is in <strong>Draft</strong> or <strong>Returned</strong> status.
+              <template v-if="lockedApplication.status === 'Returned' && lockedApplication.returnTarget === 'clerk'">
+                The Municipal Assessor returned this filing internally to the <strong>Assessment Clerk</strong> to update encoded property details. No action is needed from you right now.
+              </template>
+              <template v-else-if="lockedApplication.status === 'Pending_Assessor_Review'">
+                Your declaration is currently awaiting <strong>Municipal Assessor</strong> document review and cannot be edited while under review.
+              </template>
+              <template v-else>
+                You can only edit details or upload documents while a declaration is in <strong>Draft</strong> or <strong>Returned to Taxpayer</strong> status.
+              </template>
             </p>
           </div>
-          <StatusBadge :status="lockedApplication.status" size="md" />
+          <StatusBadge
+            :status="lockedApplication.status"
+            :label="
+              lockedApplication.status === 'Returned' && lockedApplication.returnTarget === 'clerk'
+                ? 'Office Updating Encoded Details'
+                : undefined
+            "
+            size="md"
+          />
         </div>
         <div class="flex gap-3 pt-1">
           <router-link
@@ -125,7 +141,7 @@
               {{ editingStatus === 'Returned' ? 'Update &amp; Resubmit Property Declaration' : 'Online Property Declaration' }}
             </h1>
             <p class="text-xs sm:text-sm text-gray-600 dark:text-gray-400">
-              Select your declaration type and upload your required supporting documents. The Assessment Clerk will encode your property details from your uploaded documents.
+              Select your declaration type and upload your required supporting documents. The Municipal Assessor reviews your documents first before an Assessment Clerk encodes your property details.
             </p>
           </div>
         </header>
@@ -910,7 +926,7 @@
                   <p><span class="text-gray-500">Filing Mode:</span> {{ formData.isOwnerDeclarant ? 'Owner Filing Personally' : `${formData.declarantCapacity}: ${formData.declarantName}` }}</p>
                 </div>
                 <p class="pt-2 border-t border-gray-100 dark:border-gray-700 text-gray-500 dark:text-gray-400">
-                  Detailed parcel information (title number, area, barangay, boundaries, buildings, and plants/trees) will be encoded by the Assessment Clerk from your uploaded supporting documents.
+                  Your uploaded supporting documents will be reviewed directly by the Municipal Assessor first. Once approved, an Assessment Clerk will encode your property details (title number, area, barangay, boundaries, buildings, and plants/trees) and prepare the appraisal.
                 </p>
               </div>
 
@@ -1598,7 +1614,10 @@ const submitOnlineDeclaration = async () => {
 }
 
 const hydrateFromApplication = (app: PropertyApplication) => {
-  if (app.status !== 'Draft' && app.status !== 'Returned') {
+  if (
+    (app.status !== 'Draft' && app.status !== 'Returned') ||
+    (app.status === 'Returned' && app.returnTarget === 'clerk')
+  ) {
     lockedApplication.value = app
     return
   }

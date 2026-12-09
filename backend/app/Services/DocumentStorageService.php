@@ -10,7 +10,6 @@ use App\Models\ApplicationDocument;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -33,6 +32,7 @@ class DocumentStorageService
         }
 
         $this->validateFile($file);
+        $this->assertWithinApplicationStorageQuota($application, (int) $file->getSize());
 
         $existingCurrent = ApplicationDocument::query()
             ->where('application_id', $application->id)
@@ -126,8 +126,8 @@ class DocumentStorageService
                 return $fresh;
             });
         } catch (Throwable $e) {
-            if ($path !== '' && Storage::disk('local')->exists($path)) {
-                Storage::disk('local')->delete($path);
+            if ($path !== '' && $this->paths->documentsDisk()->exists($path)) {
+                $this->paths->documentsDisk()->delete($path);
             }
 
             throw $e;
@@ -212,8 +212,8 @@ class DocumentStorageService
                 ]);
             }
 
-            if ($document->storage_path && Storage::disk('local')->exists($document->storage_path)) {
-                Storage::disk('local')->delete($document->storage_path);
+            if ($document->storage_path && $this->paths->documentsDisk()->exists($document->storage_path)) {
+                $this->paths->documentsDisk()->delete($document->storage_path);
             }
 
             $document->fill([
@@ -292,7 +292,7 @@ class DocumentStorageService
      */
     public function deleteDetachedFiles(array $cleanup): void
     {
-        $disk = Storage::disk('local');
+        $disk = $this->paths->documentsDisk();
 
         foreach ($cleanup['paths'] ?? [] as $filePath) {
             if ($filePath !== '' && $disk->exists($filePath)) {
@@ -317,6 +317,7 @@ class DocumentStorageService
     ): ApplicationDocument {
         if (! in_array($application->status, [
             ApplicationStatus::Draft,
+            ApplicationStatus::PendingAssessorReview,
             ApplicationStatus::PendingIntake,
             ApplicationStatus::Returned,
             ApplicationStatus::UnderReview,
@@ -371,11 +372,12 @@ class DocumentStorageService
     {
         if (! in_array($application->status, [
             ApplicationStatus::Draft,
+            ApplicationStatus::PendingAssessorReview,
             ApplicationStatus::PendingIntake,
             ApplicationStatus::Returned,
         ], true)) {
             throw ValidationException::withMessages([
-                'status' => 'Batch document verification is only available while the application is Draft, Pending Intake, or Returned.',
+                'status' => 'Batch document verification is only available while the application is Draft, Pending Assessor Review, For Clerk Encoding, or Returned.',
             ]);
         }
 
@@ -572,6 +574,32 @@ class DocumentStorageService
             ->where('sha256_hash', $hash)
             ->whereNotNull('storage_path')
             ->first();
+    }
+
+    /**
+     * Enforce a configurable per-application total storage quota across all
+     * supporting document versions and land photos so a single filing cannot
+     * exhaust server or object storage.
+     */
+    public function assertWithinApplicationStorageQuota(Application $application, int $incomingBytes): void
+    {
+        $maxMb = (int) config('filesystems.max_application_storage_mb', 50);
+        if ($maxMb <= 0) {
+            return;
+        }
+
+        $maxBytes = $maxMb * 1024 * 1024;
+        $usedDocBytes = (int) $application->documents()->withTrashed()->sum('file_size');
+        $usedPhotoBytes = (int) $application->landPhotos()->sum('file_size');
+        $totalAfter = $usedDocBytes + $usedPhotoBytes + max(0, $incomingBytes);
+
+        if ($totalAfter > $maxBytes) {
+            $usedMb = round(($usedDocBytes + $usedPhotoBytes) / (1024 * 1024), 1);
+
+            throw ValidationException::withMessages([
+                'file' => "This registration has reached its {$maxMb} MB total attachment quota (currently using {$usedMb} MB). Compress files or remove unnecessary attachments before uploading more.",
+            ]);
+        }
     }
 
     private function validateFile(UploadedFile $file): void

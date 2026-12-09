@@ -329,6 +329,7 @@ class ApplicationService
             'property',
             'creator',
             'reviewer',
+            'docsApprover',
             'propertyDetail',
             'location',
             'technicalData',

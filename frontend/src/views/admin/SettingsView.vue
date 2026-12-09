@@ -69,8 +69,8 @@
               class="mt-0.5 w-4 h-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
             />
             <div>
-              <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">Zero-touch auto-forward for clean online Taxpayer filings</span>
-              <span class="block text-xs text-gray-500 dark:text-gray-400">When enabled, online declarations that pass 100% of automated pre-intake checks (zero duplicates, zero warnings, standard taxable) route directly to the Municipal Assessor.</span>
+              <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">Direct Municipal Assessor document screening for online Taxpayer filings</span>
+              <span class="block text-xs text-gray-500 dark:text-gray-400">All online Taxpayer Portal declarations route directly to the Municipal Assessor for Stage 1 document review before entering the Assessment Clerk encoding queue.</span>
             </div>
           </label>
           <label class="flex items-start gap-3 cursor-pointer">

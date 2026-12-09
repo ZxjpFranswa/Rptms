@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Application;
 use App\Models\User;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 
 class NoticeDocumentService
 {
@@ -112,6 +111,35 @@ class NoticeDocumentService
     }
 
     /**
+     * Auto-generate and archive an Official Rejection Notice inside generated-notices/.
+     *
+     * @return array{fileName: string, storagePath: string, storageFolder: string, label: string}|null
+     */
+    public function generateRejectionNotice(Application $application, User $actor, string $reason): ?array
+    {
+        $application->loadMissing(['propertyDetail', 'location']);
+
+        $ref = $this->paths->applicationRefSegment($application);
+        $dateStamp = now()->format('Ymd');
+        $fileName = "{$ref}_REJECTION-NOTICE_{$dateStamp}.html";
+
+        $body = '
+            <p class="subtitle">Official Notice of Rejected Property Declaration</p>
+            <table class="meta">
+              <tr><th>Intake Reference</th><td><strong>'.e($application->intake_ref).'</strong></td><th>Notice Date</th><td>'.e(now()->format('F d, Y h:i A')).'</td></tr>
+              <tr><th>Declared Owner</th><td>'.e($application->taxpayer_name).'</td><th>Property Kind</th><td>'.e($application->propertyDetail?->property_kind ?: 'Land').'</td></tr>
+              <tr><th>Title Type</th><td>'.e($application->propertyDetail?->title_type ?: '—').'</td><th>Issued By</th><td>'.e($actor->full_name).' (Municipal Assessor)</td></tr>
+            </table>
+            <div class="callout warn">
+              <strong>Rejection Reason:</strong><br>'.nl2br(e($reason)).'
+            </div>
+            <p class="note">This filing has been closed as Rejected by the Municipal Assessor’s Office. If you wish to reapply with corrected or complete legal documentation, please start a new declaration.</p>
+        ';
+
+        return $this->persistNotice($application, $fileName, 'Official Rejection Notice', $body);
+    }
+
+    /**
      * Auto-generate and archive an Official Registration Approval Confirmation inside generated-notices/.
      *
      * @return array{fileName: string, storagePath: string, storageFolder: string, label: string}|null
@@ -160,7 +188,7 @@ class NoticeDocumentService
     public function listNotices(Application $application): array
     {
         $folder = $this->noticesFolder($application);
-        $disk = Storage::disk('local');
+        $disk = $this->paths->documentsDisk();
 
         if (! $disk->directoryExists($folder)) {
             return [];
@@ -198,7 +226,7 @@ class NoticeDocumentService
 
         $path = $this->noticesFolder($application).'/'.$clean;
 
-        return Storage::disk('local')->exists($path) ? $path : null;
+        return $this->paths->documentsDisk()->exists($path) ? $path : null;
     }
 
     private function persistNotice(Application $application, string $fileName, string $title, string $innerHtml): ?array
@@ -208,7 +236,7 @@ class NoticeDocumentService
             $path = "{$folder}/{$fileName}";
             $html = $this->wrapPrintableDocument($title, $innerHtml);
 
-            Storage::disk('local')->put($path, $html);
+            $this->paths->documentsDisk()->put($path, $html);
 
             return [
                 'fileName' => $fileName,
@@ -230,6 +258,9 @@ class NoticeDocumentService
         }
         if (str_contains($fileName, 'DEFICIENCY-NOTICE')) {
             return 'Official Deficiency Notice';
+        }
+        if (str_contains($fileName, 'REJECTION-NOTICE')) {
+            return 'Official Rejection Notice';
         }
         if (str_contains($fileName, 'APPROVAL-NOTICE')) {
             return 'Official Approval Confirmation';

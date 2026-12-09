@@ -30,7 +30,10 @@ const normalized = computed(() => String(props.status || '').trim().toLowerCase(
 const formattedLabel = computed(() => {
   if (props.label) return props.label
   if (!props.status) return 'Unknown'
-  return String(props.status).replace(/_/g, ' ')
+  const raw = String(props.status).trim()
+  if (raw === 'Pending_Assessor_Review') return 'Pending Assessor Review'
+  if (raw === 'Pending_Intake') return 'For Clerk Encoding'
+  return raw.replace(/_/g, ' ')
 })
 
 const palette = computed<{ badge: string; dot: string }>(() => {
@@ -66,7 +69,13 @@ const palette = computed<{ badge: string; dot: string }>(() => {
       dot: 'bg-emerald-600 dark:bg-emerald-400',
     }
   }
-  if (s === 'pending_intake' || s === 'pending intake') {
+  if (s === 'pending_assessor_review' || s === 'pending assessor review') {
+    return {
+      badge: 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-200',
+      dot: 'bg-teal-600 dark:bg-teal-400',
+    }
+  }
+  if (s === 'pending_intake' || s === 'pending intake' || s === 'for clerk encoding') {
     return {
       badge: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200',
       dot: 'bg-indigo-600 dark:bg-indigo-400',

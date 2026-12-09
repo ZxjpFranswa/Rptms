@@ -24,6 +24,13 @@
     >
       <template #toolbar-actions>
         <router-link
+          v-if="!clerkActionable"
+          to="/clerk/property-registry"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg transition"
+        >
+          Property Registry →
+        </router-link>
+        <router-link
           to="/clerk/new-registration"
           class="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-primary-700 hover:bg-primary-800 rounded-lg transition shadow-sm"
         >
@@ -40,13 +47,13 @@
           class="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-sm bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-600"
           @change="load(1)"
         >
-          <option value="">All Statuses</option>
-          <option value="Pending_Intake">Pending Clerk Intake (Online)</option>
+          <option value="">All Queue Statuses</option>
+          <option value="Pending_Intake">For Clerk Encoding (Assessor Approved)</option>
+          <option value="Pending_Assessor_Review">Pending Assessor Review (Docs)</option>
           <option value="Draft">Draft</option>
           <option value="Under_Review">Under Review</option>
           <option value="On_Hold">On Hold</option>
           <option value="Returned">Returned</option>
-          <option value="Active">Active</option>
           <option value="Rejected">Rejected</option>
         </select>
 
@@ -90,14 +97,16 @@ interface Props {
   title?: string
   subtitle?: string
   initialStatus?: string
+  clerkActionable?: boolean
   lockStatus?: boolean
   perPage?: number
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  title: 'Property Registrations',
-  subtitle: 'Search, track, edit drafts, manage supporting documents, and resubmit returned filings',
+  title: 'Registration Queue',
+  subtitle: 'In-progress, returned, and rejected filings — approved active properties are listed in the Property Registry',
   initialStatus: '',
+  clerkActionable: false,
   lockStatus: false,
   perPage: 15,
 })
@@ -108,7 +117,7 @@ const { clerkTableActions, handleTableAction, setRefreshCallback } = useClerkPro
 const currentPage = ref(1)
 const filters = reactive({
   search: '',
-  status: props.initialStatus,
+  status: props.initialStatus === 'Active' ? '' : props.initialStatus,
   barangay: '',
   propertyType: '',
   sortBy: 'updatedAt',
@@ -118,7 +127,7 @@ const filters = reactive({
 watch(
   () => props.initialStatus,
   (val) => {
-    filters.status = val
+    filters.status = val === 'Active' ? '' : val
     void load(1)
   },
 )
@@ -140,14 +149,21 @@ const rows = computed(() =>
       ? `${app.lastAssessorAction ? `${app.lastAssessorAction}: ` : ''}${app.remarks}`
       : app.lastAssessorAction || ''
     const isOnline = app.submissionChannel === 'taxpayer_portal'
-    const assessorSummary = isOnline
-      ? baseSummary
-        ? `[Online] ${baseSummary}`
-        : 'Online Portal Submission'
-      : baseSummary || '—'
+    const isWithTaxpayer = app.status === 'Returned' && app.returnTarget === 'taxpayer'
+    const isStage1 = app.status === 'Pending_Assessor_Review'
+    const assessorSummary = isStage1
+      ? '[Online] Awaiting Municipal Assessor document review'
+      : isWithTaxpayer
+        ? `[With Taxpayer] ${baseSummary || 'Returned to taxpayer for document replacement'}`
+        : isOnline
+          ? baseSummary
+            ? `[Online] ${baseSummary}`
+            : 'Online Portal Submission'
+          : baseSummary || '—'
     return {
       ...app,
-      pinDisplay: app.property?.pin || 'Pending PIN',
+      barangay: app.barangay || (isStage1 || app.status === 'Pending_Intake' ? 'Pending Encoding' : '—'),
+      pinDisplay: isStage1 ? 'Pre-Encoding' : app.property?.pin || 'Pending PIN',
       assessorSummary,
     }
   }),
@@ -160,7 +176,9 @@ const load = async (page = 1) => {
       page,
       per_page: props.perPage,
       search: filters.search,
-      status: filters.status,
+      status: props.clerkActionable ? undefined : filters.status,
+      clerk_actionable: props.clerkActionable || undefined,
+      exclude_active: props.clerkActionable ? undefined : true,
       barangay: filters.barangay,
       property_type: filters.propertyType,
       sort_by: filters.sortBy,

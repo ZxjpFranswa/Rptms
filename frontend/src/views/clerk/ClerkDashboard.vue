@@ -1,6 +1,6 @@
 <template>
   <div class="p-4 sm:p-6 space-y-6">
-    <!-- Online Taxpayer Submissions Alert Banner -->
+    <!-- Assessor-Approved Online Declarations Ready for Clerk Encoding Alert Banner -->
     <div
       v-if="(summary.pendingIntake ?? 0) > 0"
       class="p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -10,13 +10,13 @@
         <div>
           <p class="text-sm font-bold text-indigo-950 dark:text-indigo-200 flex items-center gap-2 flex-wrap">
             <span>
-              {{ summary.pendingIntake }} online taxpayer declaration{{ summary.pendingIntake === 1 ? '' : 's' }} awaiting clerk intake
+              {{ summary.pendingIntake }} Assessor-approved online declaration{{ summary.pendingIntake === 1 ? '' : 's' }} ready for Clerk encoding
             </span>
             <span
               v-if="(summary.readyForFastTrack ?? 0) > 0"
               class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200"
             >
-              ✓ {{ summary.readyForFastTrack }} Ready for Assessor
+              ✓ {{ summary.readyForFastTrack }} Ready to Submit
             </span>
             <span
               v-if="(summary.overduePendingIntake ?? 0) > 0"
@@ -26,7 +26,7 @@
             </span>
           </p>
           <p class="text-xs text-indigo-800 dark:text-indigo-300 mt-0.5">
-            Open each online filing in the Registration &amp; Appraisal Wizard to verify uploaded documents, assign the BLGF PIN, and compute the appraisal before forwarding to the Municipal Assessor.
+            Supporting documents were pre-approved by the Municipal Assessor. Open each filing in the Registration &amp; Appraisal Wizard to encode property details, assign the BLGF PIN, and compute valuation.
           </p>
         </div>
       </div>
@@ -34,20 +34,20 @@
         :to="{ path: '/clerk/registrations', query: { status: 'Pending_Intake' } }"
         class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-700 hover:bg-indigo-800 text-white self-start sm:self-auto whitespace-nowrap transition"
       >
-        Review Online Intake ({{ summary.pendingIntake }})
+        Start Encoding ({{ summary.pendingIntake }})
       </router-link>
     </div>
 
-    <!-- Returned Action Alert Banner -->
+    <!-- Returned Action Alert Banner (Clerk-targeted only) -->
     <div
-      v-if="summary.returned > 0"
+      v-if="clerkReturnedCount > 0"
       class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
     >
       <div class="flex items-start gap-3">
         <ExclamationTriangleIcon class="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
         <div>
           <p class="text-sm font-bold text-amber-950 dark:text-amber-200 flex items-center gap-2 flex-wrap">
-            <span>{{ summary.returned }} returned registration{{ summary.returned === 1 ? '' : 's' }} require clerk correction</span>
+            <span>{{ clerkReturnedCount }} returned registration{{ clerkReturnedCount === 1 ? '' : 's' }} require clerk correction</span>
             <span
               v-if="(summary.overdueReturned ?? 0) > 0"
               class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200"
@@ -56,7 +56,7 @@
             </span>
           </p>
           <p class="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
-            Review Assessor remarks, replace any rejected documents, and resubmit with a correction note.
+            Review Assessor remarks, update encoded details or appraisal, and resubmit with a correction note.
           </p>
         </div>
       </div>
@@ -64,7 +64,7 @@
         :to="{ path: '/clerk/registrations', query: { status: 'Returned' } }"
         class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white self-start sm:self-auto whitespace-nowrap transition"
       >
-        View Returned ({{ summary.returned }})
+        View Returned ({{ clerkReturnedCount }})
       </router-link>
     </div>
 
@@ -92,8 +92,8 @@
       />
       <StatCard
         title="Returned"
-        :value="summary.returned"
-        subtitle="Needs correction"
+        :value="clerkReturnedCount"
+        subtitle="Needs clerk correction"
         icon="alert"
         color="yellow"
         clickable
@@ -102,13 +102,13 @@
       />
       <StatCard
         title="Active Properties"
-        :value="summary.active"
+        :value="summary.activeProperties || summary.active"
         :subtitle="`${summary.activatedToday} activated today`"
         icon="check"
         color="emerald"
         clickable
         :loading="propertyStore.summaryLoading"
-        @click="goToQueue('Active')"
+        @click="router.push({ path: '/clerk/property-registry', query: { record_status: 'Active' } })"
       />
       <StatCard
         title="Rejected"
@@ -141,7 +141,7 @@
             to="/clerk/registrations"
             class="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50 text-gray-900 dark:text-gray-100 transition"
           >
-            <span class="text-sm font-medium">Browse Registration Queue ({{ summary.total }})</span>
+            <span class="text-sm font-medium">Browse Registration Queue ({{ queueTotal }})</span>
             <span class="text-gray-400" aria-hidden="true">→</span>
           </router-link>
           <router-link
@@ -215,9 +215,9 @@
 
     <!-- Priority Worklist (Distinct from full RegistrationQueueView) -->
     <ClerkPropertiesTable
-      title="Priority Worklist (Online Intake, Drafts & Returned)"
-      subtitle="Applications currently requiring Assessment Clerk intake verification, encoding, document uploads, or corrections"
-      initial-status="Pending_Intake,Draft,Returned"
+      title="Priority Worklist (Assessor-Approved Encoding, Drafts & Returned)"
+      subtitle="Assessor-approved online declarations ready for Clerk encoding & appraisal, counter drafts, and Clerk-targeted returned packets"
+      clerk-actionable
       lock-status
       :per-page="10"
     />
@@ -238,6 +238,8 @@ const propertyStore = usePropertyStore()
 const pendingVerifications = ref(0)
 
 const summary = computed(() => propertyStore.summary)
+const queueTotal = computed(() => summary.value.queueTotal ?? Math.max(0, summary.value.total - summary.value.active))
+const clerkReturnedCount = computed(() => summary.value.returnedToClerk ?? summary.value.returned)
 const maxBarangayCount = computed(() =>
   Math.max(1, ...summary.value.byBarangay.map((b) => b.count)),
 )

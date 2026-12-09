@@ -4,13 +4,79 @@ namespace App\Services;
 
 use App\Constants\DocumentTypes;
 use App\Models\Application;
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 
 class StoragePathResolver
 {
     private const UUID_PATTERN = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i';
+
+    /**
+     * Resolve the configured Laravel filesystem disk for private documents & photos.
+     * Defaults to "local" in development/tests; switch to "s3" (R2/S3/MinIO) via env.
+     */
+    public function documentsDiskName(): string
+    {
+        $disk = trim((string) config('filesystems.documents_disk', 'local'));
+
+        return $disk !== '' ? $disk : 'local';
+    }
+
+    public function documentsDisk(): Filesystem
+    {
+        return Storage::disk($this->documentsDiskName());
+    }
+
+    /**
+     * Stream an authorized private file with safe headers, browser caching, and
+     * optional Nginx X-Accel-Redirect offload so PHP-FPM workers are freed immediately.
+     */
+    public function streamFileResponse(
+        string $storagePath,
+        ?string $downloadName,
+        string $contentType,
+        string $fallbackName = 'document',
+    ): Response {
+        $safeName = self::sanitizeDownloadName($downloadName, $fallbackName);
+        $headers = [
+            'Content-Type' => $contentType ?: 'application/octet-stream',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, max-age=300',
+            'Content-Disposition' => 'inline; filename="'.$safeName.'"',
+        ];
+
+        $accelPrefix = rtrim(trim((string) config('filesystems.documents_accel_redirect_prefix', '')), '/');
+        if ($accelPrefix !== '' && $this->documentsDiskName() === 'local') {
+            $normalizedPath = ltrim(str_replace('\\', '/', $storagePath), '/');
+
+            return response('', 200, array_merge($headers, [
+                'X-Accel-Redirect' => "{$accelPrefix}/{$normalizedPath}",
+            ]));
+        }
+
+        return $this->documentsDisk()->response($storagePath, $safeName, $headers);
+    }
+
+    /**
+     * Generate a short-lived signed URL when using S3-compatible object storage (R2/S3/MinIO).
+     */
+    public function temporaryUrl(string $storagePath, int $ttlMinutes = 5): ?string
+    {
+        $disk = $this->documentsDisk();
+        if (! method_exists($disk, 'temporaryUrl')) {
+            return null;
+        }
+
+        try {
+            return $disk->temporaryUrl($storagePath, now()->addMinutes(max(1, $ttlMinutes)));
+        } catch (\Throwable) {
+            return null;
+        }
+    }
 
     public function applicationYear(Application $application): string
     {
@@ -104,7 +170,7 @@ class StoragePathResolver
         $folder = $this->applicationDocumentFolder($application, $type);
         $fileName = $this->buildApplicationDocumentName($application, $type, $version, $ext);
 
-        $storedPath = $file->storeAs($folder, $fileName, 'local');
+        $storedPath = $file->storeAs($folder, $fileName, $this->documentsDiskName());
         if (! is_string($storedPath) || $storedPath === '') {
             throw new RuntimeException('Failed to store uploaded registration document.');
         }
@@ -167,7 +233,7 @@ class StoragePathResolver
         $folder = $this->landPhotoFolder($application, $category);
         $fileName = $this->buildLandPhotoName($application, $category, $sequence, $ext);
 
-        $storedPath = $file->storeAs($folder, $fileName, 'local');
+        $storedPath = $file->storeAs($folder, $fileName, $this->documentsDiskName());
         if (! is_string($storedPath) || $storedPath === '') {
             throw new RuntimeException('Failed to store uploaded land photo.');
         }
@@ -243,7 +309,7 @@ class StoragePathResolver
         $folder = $this->verificationIdFolder($username, $requestId, $year);
         $fileName = $this->buildVerificationIdName($username, $idDocumentType, $version, $ext);
 
-        $storedPath = $file->storeAs($folder, $fileName, 'local');
+        $storedPath = $file->storeAs($folder, $fileName, $this->documentsDiskName());
         if (! is_string($storedPath) || $storedPath === '') {
             throw new RuntimeException('Failed to store taxpayer verification ID document.');
         }

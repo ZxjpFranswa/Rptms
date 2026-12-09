@@ -1,16 +1,55 @@
 <template>
   <div class="p-4 sm:p-6 space-y-6">
+    <!-- Stage 1 Taxpayer Document Pre-Review Alert Banner -->
+    <div
+      v-if="(summary.pendingAssessorReview ?? 0) > 0"
+      class="p-4 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+    >
+      <div class="space-y-0.5">
+        <p class="text-sm font-bold text-teal-950 dark:text-teal-200 flex items-center gap-2 flex-wrap">
+          <span>
+            {{ summary.pendingAssessorReview }} new taxpayer submission{{ summary.pendingAssessorReview === 1 ? '' : 's' }} awaiting Municipal Assessor document review
+          </span>
+          <span
+            v-if="(summary.overduePendingAssessorReview ?? 0) > 0"
+            class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200"
+          >
+            {{ summary.overduePendingAssessorReview }} Aging (&gt;3d)
+          </span>
+        </p>
+        <p class="text-xs text-teal-800 dark:text-teal-300">
+          Review submitted supporting documents to Approve for Assessment Clerk encoding, Return to the taxpayer for clearer scans, or Reject.
+        </p>
+      </div>
+      <router-link
+        :to="{ path: '/assessor/applications', query: { status: 'Pending_Assessor_Review' } }"
+        class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white self-start sm:self-auto whitespace-nowrap transition"
+      >
+        Review Submitted Docs ({{ summary.pendingAssessorReview }})
+      </router-link>
+    </div>
+
     <!-- Accurate Server-Side KPI Cards (Asia/Manila daily totals) -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
       <StatCard
-        title="Pending Review"
+        title="Doc Pre-Review"
+        :value="summary.pendingAssessorReview ?? 0"
+        subtitle="New taxpayer filings"
+        icon="draft"
+        color="blue"
+        clickable
+        :loading="propertyStore.summaryLoading"
+        @click="router.push({ path: '/assessor/applications', query: { status: 'Pending_Assessor_Review' } })"
+      />
+      <StatCard
+        title="Final Packet Review"
         :value="summary.underReview"
-        :subtitle="summary.onHold > 0 ? `${summary.onHold} placed on hold` : 'Awaiting your decision'"
+        :subtitle="summary.onHold > 0 ? `${summary.onHold} placed on hold` : 'Clerk-encoded & appraised'"
         icon="clock"
         color="blue"
         clickable
         :loading="propertyStore.summaryLoading"
-        @click="router.push('/assessor/applications')"
+        @click="router.push({ path: '/assessor/applications', query: { status: 'Under_Review' } })"
       />
       <StatCard
         title="Activated Today"
@@ -20,7 +59,7 @@
         color="green"
         clickable
         :loading="propertyStore.summaryLoading"
-        @click="router.push({ path: '/assessor/applications', query: { tab: 'all', status: 'Active' } })"
+        @click="router.push({ path: '/assessor/property-registry', query: { record_status: 'Active' } })"
       />
       <StatCard
         title="Returned Today"
@@ -34,13 +73,13 @@
       />
       <StatCard
         title="Active Properties"
-        :value="summary.active"
-        :subtitle="`${summary.total} total filings`"
+        :value="summary.activeProperties || summary.active"
+        :subtitle="`${queueTotal} in registration queue`"
         icon="check-circle"
         color="emerald"
         clickable
         :loading="propertyStore.summaryLoading"
-        @click="router.push({ path: '/assessor/applications', query: { tab: 'all', status: 'Active' } })"
+        @click="router.push({ path: '/assessor/property-registry', query: { record_status: 'Active' } })"
       />
     </div>
 
@@ -49,21 +88,21 @@
       <div class="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 space-y-3">
         <h2 class="text-base font-bold text-gray-900 dark:text-white">Assessor Workspace</h2>
         <p class="text-xs text-gray-500 dark:text-gray-400">
-          Review Clerk-verified registration &amp; appraisal packets and issue official Tax Declarations in one step.
+          Pre-review incoming taxpayer documents before Clerk encoding, and sign off on Clerk-encoded registration &amp; appraisal packets to issue official Tax Declarations.
         </p>
         <div class="space-y-2 pt-1">
           <router-link
             to="/assessor/applications"
             class="flex items-center justify-between p-3 rounded-xl bg-primary-700 hover:bg-primary-800 text-white text-sm font-semibold transition"
           >
-            <span>Open Unified Review Queue ({{ summary.underReview }})</span>
+            <span>Open Unified Review Queue ({{ (summary.pendingAssessorReview ?? 0) + summary.underReview + summary.onHold }})</span>
             <span aria-hidden="true">→</span>
           </router-link>
           <router-link
             :to="{ path: '/assessor/applications', query: { tab: 'all' } }"
             class="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50 text-gray-900 dark:text-gray-100 text-sm font-medium transition"
           >
-            <span>Browse All Registrations ({{ summary.total }})</span>
+            <span>Browse Registration Queue ({{ queueTotal }})</span>
             <span class="text-gray-400" aria-hidden="true">→</span>
           </router-link>
           <router-link
@@ -130,6 +169,9 @@ const router = useRouter()
 const propertyStore = usePropertyStore()
 
 const summary = computed(() => propertyStore.summary)
+const queueTotal = computed(
+  () => summary.value.queueTotal ?? Math.max(0, summary.value.total - summary.value.active),
+)
 const maxBarangayCount = computed(() =>
   Math.max(1, ...summary.value.byBarangay.map((b) => b.count)),
 )

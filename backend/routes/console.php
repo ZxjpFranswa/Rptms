@@ -17,3 +17,8 @@ Schedule::command('workflow:send-sla-reminders')
     ->dailyAt('08:00')
     ->timezone(config('app.timezone'))
     ->withoutOverlapping();
+
+Schedule::command('storage:purge-stale-drafts --days=60')
+    ->weeklyOn(0, '02:30')
+    ->timezone(config('app.timezone'))
+    ->withoutOverlapping();

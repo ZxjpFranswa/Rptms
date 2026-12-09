@@ -150,27 +150,37 @@ class ClerkWorkflowAutomationsTest extends TestCase
         Sanctum::actingAs($this->taxpayerUser);
         $this->postJson("/api/portal/declarations/{$appId}/submit", ['attested' => true])
             ->assertOk()
-            ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
+            ->assertJsonPath('status', ApplicationStatus::PendingAssessorReview->value);
 
         $app = Application::findOrFail($appId);
         $this->assertTrue((bool) $app->prior_record_search_confirmed);
 
-        // Automated pre-intake screening reports 'needs_review' until Clerk verifies docs, assigns PIN & syncs appraisal
+        // Municipal Assessor approves Stage 1 taxpayer documents -> Pending_Intake (For Clerk Encoding)
+        Sanctum::actingAs($this->assessor);
+        $this->postJson("/api/applications/{$appId}/approve-documents")
+            ->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
+
+        // Automated pre-intake screening reports 'needs_review' until Clerk assigns PIN, field checks & syncs appraisal
         Sanctum::actingAs($this->clerk);
         $this->getJson("/api/applications/{$appId}/intake-screening")
             ->assertOk()
             ->assertJsonPath('verdict', 'needs_review')
             ->assertJsonPath('canFastTrack', false);
 
-        // Clerk verifies uploaded docs, assigns BLGF PIN, and initializes appraisal draft
+        // Clerk assigns BLGF PIN, records field verification, and initializes appraisal draft
         $pinRes = $this->getJson('/api/applications/suggest-pin?barangay=Bell%20(Poblacion)')->assertOk();
         $this->patchJson("/api/applications/{$appId}", [
             'property' => [
                 'pin' => $pinRes->json('pin'),
                 'arpNumber' => $pinRes->json('arpNumber'),
             ],
+            'technical' => [
+                'mappingReference' => 'Sec. 001 / Map 01',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
+            ],
         ])->assertOk();
-        $this->postJson("/api/applications/{$appId}/documents/verify-all")->assertOk();
         $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
 
         // Automated screening now reports 'ready' (100%)
@@ -200,7 +210,7 @@ class ClerkWorkflowAutomationsTest extends TestCase
         $this->get($firstNoticeUrl)->assertOk();
     }
 
-    public function test_online_filings_remain_pending_intake_for_clerk_pin_and_appraisal_even_when_legacy_auto_forward_enabled(): void
+    public function test_online_filings_route_directly_to_pending_assessor_review_even_when_legacy_auto_forward_enabled(): void
     {
         Setting::query()->updateOrCreate(
             ['key' => 'rptms'],
@@ -217,7 +227,7 @@ class ClerkWorkflowAutomationsTest extends TestCase
         Sanctum::actingAs($this->taxpayerUser);
         $this->postJson("/api/portal/declarations/{$appId}/submit", ['attested' => true])
             ->assertOk()
-            ->assertJsonPath('status', ApplicationStatus::PendingIntake->value);
+            ->assertJsonPath('status', ApplicationStatus::PendingAssessorReview->value);
 
         Mail::assertSent(RptmsNotificationMail::class);
     }
@@ -337,7 +347,11 @@ class ClerkWorkflowAutomationsTest extends TestCase
         Sanctum::actingAs($this->taxpayerUser);
         $this->postJson("/api/portal/declarations/{$appId}/submit", ['attested' => true])->assertOk();
 
-        // Clerk assigns BLGF PIN, verifies all docs, syncs appraisal draft (Land + Building + Plants), and forwards
+        // Municipal Assessor approves Stage 1 docs -> forwards to Clerk encoding queue
+        Sanctum::actingAs($this->assessor);
+        $this->postJson("/api/applications/{$appId}/approve-documents")->assertOk();
+
+        // Clerk assigns BLGF PIN, records field verification, syncs appraisal draft (Land + Building + Plants), and forwards
         Sanctum::actingAs($this->clerk);
         $pinRes = $this->getJson('/api/applications/suggest-pin?barangay=Bell%20(Poblacion)')->assertOk();
         $this->patchJson("/api/applications/{$appId}", [
@@ -345,8 +359,12 @@ class ClerkWorkflowAutomationsTest extends TestCase
                 'pin' => $pinRes->json('pin'),
                 'arpNumber' => $pinRes->json('arpNumber'),
             ],
+            'technical' => [
+                'mappingReference' => 'Sec. 001 / Map 02',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
+            ],
         ])->assertOk();
-        $this->postJson("/api/applications/{$appId}/documents/verify-all")->assertOk();
         $this->postJson("/api/applications/{$appId}/assessment/sync-from-registration")->assertOk();
         $this->postJson("/api/applications/{$appId}/fast-track")->assertOk();
 
@@ -430,6 +448,9 @@ class ClerkWorkflowAutomationsTest extends TestCase
                 'southBoundary' => 'S',
                 'eastBoundary' => 'E',
                 'westBoundary' => 'W',
+                'mappingReference' => 'Sec. 001 / Map 04',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
             ],
         ])->assertCreated();
 
@@ -485,26 +506,26 @@ class ClerkWorkflowAutomationsTest extends TestCase
             'updated_at' => now()->subDays(5),
         ]);
 
-        // First SLA run alerts Clerk once
+        // First SLA run alerts Municipal Assessor once for aging Pending_Assessor_Review
         $this->artisan('workflow:send-sla-reminders --intake-days=3')
-            ->expectsOutputToContain('1 pending-intake')
+            ->expectsOutputToContain('1 pending-assessor-review')
             ->assertExitCode(0);
 
         $this->assertSame(
             1,
-            UserNotification::where('user_id', $this->clerk->id)
+            UserNotification::where('user_id', $this->assessor->id)
                 ->where('type', 'sla_reminder')
                 ->count(),
         );
 
         // Re-running on the same day must NOT duplicate reminders
         $this->artisan('workflow:send-sla-reminders --intake-days=3')
-            ->expectsOutputToContain('0 pending-intake')
+            ->expectsOutputToContain('0 pending-assessor-review')
             ->assertExitCode(0);
 
-        // Return to taxpayer -> triggers automated email + Deficiency Notice archive
-        Sanctum::actingAs($this->clerk);
-        $this->postJson("/api/applications/{$appId}/return-to-taxpayer", [
+        // Municipal Assessor returns to taxpayer -> triggers automated email + Deficiency Notice archive
+        Sanctum::actingAs($this->assessor);
+        $this->postJson("/api/applications/{$appId}/return", [
             'reason' => 'Please clarify lot number.',
         ])->assertOk();
 

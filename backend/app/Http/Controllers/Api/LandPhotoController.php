@@ -8,11 +8,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Application;
 use App\Models\ApplicationLandPhoto;
 use App\Services\AuditService;
+use App\Services\DocumentStorageService;
 use App\Services\StoragePathResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 class LandPhotoController extends Controller
@@ -20,6 +21,7 @@ class LandPhotoController extends Controller
     public function __construct(
         private readonly AuditService $audit,
         private readonly StoragePathResolver $paths,
+        private readonly DocumentStorageService $documents,
     ) {}
 
     /**
@@ -72,8 +74,18 @@ class LandPhotoController extends Controller
         ]);
 
         $file = $request->file('file');
+        $existingCount = $application->landPhotos()->count();
+        $maxPhotos = (int) config('filesystems.max_land_photos_per_application', 10);
+        if ($maxPhotos > 0 && $existingCount >= $maxPhotos) {
+            throw ValidationException::withMessages([
+                'file' => "Maximum of {$maxPhotos} land photos per registration reached. Delete an existing photo before uploading a new one.",
+            ]);
+        }
+
+        $this->documents->assertWithinApplicationStorageQuota($application, (int) $file->getSize());
+
         $category = trim((string) ($data['category'] ?? '')) ?: 'Ground View';
-        $sequence = $application->landPhotos()->count() + 1;
+        $sequence = $existingCount + 1;
         $stored = $this->paths->storeLandPhoto($application, $category, $file, $sequence);
 
         try {
@@ -90,8 +102,8 @@ class LandPhotoController extends Controller
                 'uploaded_by' => $request->user()->id,
             ]);
         } catch (Throwable $e) {
-            if (Storage::disk('local')->exists($stored['storage_path'])) {
-                Storage::disk('local')->delete($stored['storage_path']);
+            if ($this->paths->documentsDisk()->exists($stored['storage_path'])) {
+                $this->paths->documentsDisk()->delete($stored['storage_path']);
             }
 
             throw $e;
@@ -135,7 +147,7 @@ class LandPhotoController extends Controller
     /**
      * Stream the land photo image.
      */
-    public function show(Application $application, ApplicationLandPhoto $photo): StreamedResponse|JsonResponse
+    public function show(Application $application, ApplicationLandPhoto $photo): Response
     {
         $this->authorize('view', $application);
 
@@ -143,19 +155,15 @@ class LandPhotoController extends Controller
             return response()->json(['message' => 'Not found.'], 404);
         }
 
-        if (! $photo->storage_path || ! Storage::disk('local')->exists($photo->storage_path)) {
+        if (! $photo->storage_path || ! $this->paths->documentsDisk()->exists($photo->storage_path)) {
             return response()->json(['message' => 'Image file not found.'], 404);
         }
 
-        $safeName = StoragePathResolver::sanitizeDownloadName($photo->file_name, 'land-photo.jpg');
-
-        return Storage::disk('local')->response(
+        return $this->paths->streamFileResponse(
             $photo->storage_path,
-            $safeName,
-            [
-                'Content-Type' => $photo->mime_type ?: 'image/jpeg',
-                'X-Content-Type-Options' => 'nosniff',
-            ],
+            $photo->file_name,
+            $photo->mime_type ?: 'image/jpeg',
+            'land-photo.jpg',
         );
     }
 
@@ -177,8 +185,8 @@ class LandPhotoController extends Controller
         $title = $photo->title;
         $photoId = $photo->id;
 
-        if ($photo->storage_path && Storage::disk('local')->exists($photo->storage_path)) {
-            Storage::disk('local')->delete($photo->storage_path);
+        if ($photo->storage_path && $this->paths->documentsDisk()->exists($photo->storage_path)) {
+            $this->paths->documentsDisk()->delete($photo->storage_path);
         }
 
         $photo->delete();

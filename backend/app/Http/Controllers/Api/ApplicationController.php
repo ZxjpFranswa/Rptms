@@ -19,11 +19,11 @@ use App\Services\DuplicatePropertyDetectionService;
 use App\Services\IntakeAutomationService;
 use App\Services\NoticeDocumentService;
 use App\Services\PinSuggestionService;
+use App\Services\StoragePathResolver;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class ApplicationController extends Controller
 {
@@ -34,6 +34,7 @@ class ApplicationController extends Controller
         private readonly IntakeAutomationService $intakeAutomation,
         private readonly PinSuggestionService $pinSuggestions,
         private readonly NoticeDocumentService $notices,
+        private readonly StoragePathResolver $paths,
     ) {}
 
     public function reviews(Request $request): JsonResponse
@@ -117,20 +118,51 @@ class ApplicationController extends Controller
             if ($this->intakeAutomation->screen($pendingApp)['verdict'] === 'ready') {
                 $readyForFastTrack++;
             }
-            $submittedAt = $pendingApp->taxpayer_submitted_at ?? $pendingApp->updated_at;
-            if ($submittedAt && $submittedAt->lessThanOrEqualTo($intakeCutoff)) {
+            $queuedAt = $pendingApp->docs_approved_at ?? $pendingApp->taxpayer_submitted_at ?? $pendingApp->updated_at;
+            if ($queuedAt && $queuedAt->lessThanOrEqualTo($intakeCutoff)) {
                 $overduePendingIntake++;
             }
         }
 
+        $overduePendingAssessorReview = Application::query()
+            ->where('status', ApplicationStatus::PendingAssessorReview->value)
+            ->where(function ($q) use ($intakeCutoff) {
+                $q->where('taxpayer_submitted_at', '<=', $intakeCutoff)
+                    ->orWhere(function ($sub) use ($intakeCutoff) {
+                        $sub->whereNull('taxpayer_submitted_at')->where('updated_at', '<=', $intakeCutoff);
+                    });
+            })
+            ->count();
+
+        $returnedToTaxpayer = Application::query()
+            ->where('status', ApplicationStatus::Returned->value)
+            ->where('return_target', 'taxpayer')
+            ->count();
+
+        $returnedToClerk = Application::query()
+            ->where('status', ApplicationStatus::Returned->value)
+            ->where(function ($q) {
+                $q->whereNull('return_target')->orWhere('return_target', '!=', 'taxpayer');
+            })
+            ->count();
+
         $overdueReturned = Application::query()
             ->where('status', ApplicationStatus::Returned->value)
+            ->where(function ($q) {
+                $q->whereNull('return_target')->orWhere('return_target', '!=', 'taxpayer');
+            })
             ->where('updated_at', '<=', now()->subDays(5))
             ->count();
 
+        $totalCount = (int) $counts->sum();
+        $activeCount = (int) ($counts[ApplicationStatus::Active->value] ?? 0);
+
         return response()->json([
-            'total' => (int) $counts->sum(),
+            'total' => $totalCount,
+            'queueTotal' => max(0, $totalCount - $activeCount),
             'draft' => (int) ($counts[ApplicationStatus::Draft->value] ?? 0),
+            'pendingAssessorReview' => (int) ($counts[ApplicationStatus::PendingAssessorReview->value] ?? 0),
+            'overduePendingAssessorReview' => $overduePendingAssessorReview,
             'pendingIntake' => (int) ($counts[ApplicationStatus::PendingIntake->value] ?? 0),
             'readyForFastTrack' => $readyForFastTrack,
             'overduePendingIntake' => $overduePendingIntake,
@@ -138,7 +170,9 @@ class ApplicationController extends Controller
             'underReview' => (int) ($counts[ApplicationStatus::UnderReview->value] ?? 0),
             'onHold' => (int) ($counts[ApplicationStatus::OnHold->value] ?? 0),
             'returned' => (int) ($counts[ApplicationStatus::Returned->value] ?? 0),
-            'active' => (int) ($counts[ApplicationStatus::Active->value] ?? 0),
+            'returnedToClerk' => $returnedToClerk,
+            'returnedToTaxpayer' => $returnedToTaxpayer,
+            'active' => $activeCount,
             'rejected' => (int) ($counts[ApplicationStatus::Rejected->value] ?? 0),
             'activeProperties' => $activeProperties,
             'activatedToday' => $activatedToday,
@@ -219,7 +253,7 @@ class ApplicationController extends Controller
         return response()->json($this->notices->listNotices($application));
     }
 
-    public function streamNotice(Application $application, string $fileName): StreamedResponse|JsonResponse
+    public function streamNotice(Application $application, string $fileName): Response
     {
         $this->authorize('view', $application);
 
@@ -228,13 +262,11 @@ class ApplicationController extends Controller
             return response()->json(['message' => 'Archived notice not found.'], 404);
         }
 
-        return Storage::disk('local')->response(
+        return $this->paths->streamFileResponse(
             $path,
             basename($path),
-            [
-                'Content-Type' => 'text/html; charset=UTF-8',
-                'X-Content-Type-Options' => 'nosniff',
-            ],
+            'text/html; charset=UTF-8',
+            'notice.html',
         );
     }
 
@@ -244,7 +276,20 @@ class ApplicationController extends Controller
             ->visibleToStaff()
             ->with($this->applications->eagerRelations());
 
-        if ($status = $request->query('status')) {
+        if ($request->query('clerk_actionable') === '1') {
+            $query->where(function ($q) {
+                $q->whereIn('status', [
+                    ApplicationStatus::Draft->value,
+                    ApplicationStatus::PendingIntake->value,
+                ])->orWhere(function ($sub) {
+                    $sub->where('status', ApplicationStatus::Returned->value)
+                        ->where(function ($rt) {
+                            $rt->whereNull('return_target')
+                                ->orWhere('return_target', '!=', 'taxpayer');
+                        });
+                });
+            });
+        } elseif ($status = $request->query('status')) {
             $statuses = array_filter(array_map('trim', explode(',', (string) $status)));
             if (count($statuses) === 1) {
                 $query->where('status', $statuses[0]);
@@ -253,9 +298,14 @@ class ApplicationController extends Controller
             }
         } elseif ($request->query('review') === '1' || $request->routeIs('reviews.index')) {
             $query->whereIn('status', [
+                ApplicationStatus::PendingAssessorReview->value,
                 ApplicationStatus::UnderReview->value,
                 ApplicationStatus::OnHold->value,
             ]);
+        }
+
+        if ($request->query('exclude_active') === '1') {
+            $query->where('status', '!=', ApplicationStatus::Active->value);
         }
 
         if ($barangay = trim((string) $request->query('barangay', ''))) {
@@ -408,6 +458,24 @@ class ApplicationController extends Controller
         ]);
 
         $application = $this->workflow->returnToTaxpayer($application, $request->user(), trim($data['reason']));
+        $application->load($this->applications->eagerRelations());
+
+        return response()->json(new ApplicationResource($application));
+    }
+
+    public function approveDocuments(Request $request, Application $application): JsonResponse
+    {
+        $this->authorize('review', Application::class);
+
+        $data = $request->validate([
+            'remarks' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $application = $this->workflow->approveDocumentsForEncoding(
+            $application,
+            $request->user(),
+            $data['remarks'] ?? null,
+        );
         $application->load($this->applications->eagerRelations());
 
         return response()->json(new ApplicationResource($application));

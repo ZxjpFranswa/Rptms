@@ -4,13 +4,13 @@ namespace App\Services;
 
 use App\Constants\MagaraoBarangays;
 use App\Models\Application;
-use Illuminate\Support\Facades\Storage;
 
 class IntakeAutomationService
 {
     public function __construct(
         private readonly DocumentStorageService $documents,
         private readonly DuplicatePropertyDetectionService $duplicates,
+        private readonly StoragePathResolver $paths,
     ) {}
 
     /**
@@ -108,7 +108,9 @@ class IntakeAutomationService
                 'key' => 'required_documents',
                 'status' => 'pass',
                 'label' => 'Document Checklist & Verification',
-                'detail' => "All {$requiredCount} required document(s) uploaded and Clerk-verified with zero flagged items.",
+                'detail' => $application->docs_approved_at
+                    ? "All {$requiredCount} required document(s) were reviewed and approved by the Municipal Assessor with zero flagged items."
+                    : "All {$requiredCount} required document(s) uploaded and verified with zero flagged items.",
             ];
         }
 
@@ -123,7 +125,7 @@ class IntakeAutomationService
             if (! $doc->storage_path) {
                 continue;
             }
-            if (! Storage::disk('local')->exists($doc->storage_path)) {
+            if (! $this->paths->documentsDisk()->exists($doc->storage_path)) {
                 $missingOnDisk[] = $doc->type;
             }
             if ($doc->sha256_hash && strtolower((string) $doc->sha256_hash) !== $emptySha256) {
@@ -275,7 +277,9 @@ class IntakeAutomationService
 
         $summary = match (true) {
             $hasFail => 'Blocking issue(s) detected. Resolve missing/flagged documents or duplicate conflicts before proceeding.',
-            $isOnlineTaxpayerIntake && count($missingFields) > 0 => 'Online supporting documents received. Open the Clerk Registration & Appraisal Wizard to verify documents, encode property details, assign a BLGF PIN, and compute the appraisal.',
+            $isOnlineTaxpayerIntake && count($missingFields) > 0 => $application->docs_approved_at
+                ? 'Documents pre-approved by the Municipal Assessor. Open the Registration & Appraisal Wizard to encode property details, assign a BLGF PIN, and compute the appraisal.'
+                : 'Online supporting documents received. Open the Clerk Registration & Appraisal Wizard to verify documents, encode property details, assign a BLGF PIN, and compute the appraisal.',
             $verdict === 'ready' => 'All intake, document, PIN, and appraisal checks passed. Ready to submit unified packet to Municipal Assessor.',
             default => 'No blocking errors, but screening flagged item(s) for Clerk review before submitting to the Municipal Assessor.',
         };

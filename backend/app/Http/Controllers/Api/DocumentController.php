@@ -13,14 +13,14 @@ use App\Services\DocumentStorageService;
 use App\Services\StoragePathResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class DocumentController extends Controller
 {
     public function __construct(
         private readonly DocumentStorageService $storage,
         private readonly AuditService $audit,
+        private readonly StoragePathResolver $paths,
     ) {}
 
     public function store(Request $request, Application $application): JsonResponse
@@ -120,7 +120,7 @@ class DocumentController extends Controller
         return response()->json(new ApplicationDocumentResource($document->load(['uploader', 'verifier'])));
     }
 
-    public function show(Request $request, Application $application, string $type): StreamedResponse|JsonResponse
+    public function show(Request $request, Application $application, string $type): Response
     {
         $this->authorize('view', $application);
 
@@ -130,19 +130,15 @@ class DocumentController extends Controller
             ->where('is_current', true)
             ->firstOrFail();
 
-        if (! $document->storage_path || ! Storage::disk('local')->exists($document->storage_path)) {
+        if (! $document->storage_path || ! $this->paths->documentsDisk()->exists($document->storage_path)) {
             return response()->json(['message' => 'File not found.'], 404);
         }
 
-        $safeName = StoragePathResolver::sanitizeDownloadName($document->file_name, 'document');
-
-        return Storage::disk('local')->response(
+        return $this->paths->streamFileResponse(
             $document->storage_path,
-            $safeName,
-            [
-                'Content-Type' => $document->mime_type ?? 'application/octet-stream',
-                'X-Content-Type-Options' => 'nosniff',
-            ],
+            $document->file_name,
+            $document->mime_type ?? 'application/octet-stream',
+            'document',
         );
     }
 

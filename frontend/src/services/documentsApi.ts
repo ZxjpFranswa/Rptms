@@ -1,6 +1,7 @@
 import { useApi } from '@/composables/useApi'
 import { endpoints } from '@/services/api'
 import type { PropertyDocument } from '@/stores/property'
+import { compressImageForUpload } from '@/utils/imageCompression'
 
 export interface DocumentUploadMeta {
   documentRefNo?: string
@@ -15,9 +16,10 @@ export async function uploadDocumentApi(
   meta?: DocumentUploadMeta,
   onProgress?: (percent: number) => void,
 ): Promise<PropertyDocument> {
+  const preparedFile = await compressImageForUpload(file, { maxDimension: 2000, quality: 0.82 })
   const form = new FormData()
   form.append('type', type)
-  form.append('file', file)
+  form.append('file', preparedFile)
   if (meta?.documentRefNo) form.append('documentRefNo', meta.documentRefNo)
   if (meta?.issuedDate) form.append('issuedDate', meta.issuedDate)
   if (meta?.isCertifiedTrueCopy !== undefined) {
@@ -30,7 +32,7 @@ export async function uploadDocumentApi(
     {
       onUploadProgress: (progressEvent) => {
         if (!onProgress) return
-        const total = progressEvent.total || file.size || 0
+        const total = progressEvent.total || preparedFile.size || 0
         if (total > 0) {
           onProgress(Math.min(99, Math.round((progressEvent.loaded * 100) / total)))
         }

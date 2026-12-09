@@ -41,7 +41,11 @@
             <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-primary-50 dark:bg-primary-900/40 text-primary-800 dark:text-primary-300">
               {{ declaration.intakeRef }}
             </span>
-            <StatusBadge :status="declaration.status" :label="friendlyStatusLabel(declaration.status)" size="md" />
+            <StatusBadge
+              :status="declaration.status"
+              :label="friendlyStatusLabel(declaration.status, declaration.returnTarget)"
+              size="md"
+            />
           </div>
           <h1 class="text-xl sm:text-2xl font-bold text-primary-900 dark:text-white">
             {{ declaration.property?.titleType || 'Property' }} Declaration{{ declaration.barangay ? ` — Brgy. ${declaration.barangay}` : '' }}
@@ -80,32 +84,57 @@
 
       <!-- Contextual Status Guidance Banner -->
       <div
-        v-if="declaration.status === 'Returned'"
+        v-if="declaration.status === 'Returned' && declaration.returnTarget !== 'clerk'"
         role="alert"
         class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 space-y-2 text-sm text-amber-950 dark:text-amber-200"
       >
         <p class="font-bold flex items-center gap-1.5 text-amber-900 dark:text-amber-300">
           <ExclamationTriangleIcon class="w-5 h-5" />
-          Action Required: Corrections Requested by Assessor's Office
+          Action Required: Corrections Requested by Municipal Assessor
         </p>
         <p v-if="declaration.remarks" class="whitespace-pre-wrap text-xs sm:text-sm">{{ declaration.remarks }}</p>
         <p class="text-xs text-amber-800 dark:text-amber-300">
-          Upload clearer replacement files below, enter a brief note describing your fix, and click <strong>Resubmit to Assessor's Office</strong>.
+          Upload clearer replacement files below, enter a brief note describing your fix, and click <strong>Resubmit to Municipal Assessor</strong>.
         </p>
+      </div>
+
+      <div
+        v-else-if="declaration.status === 'Returned' && declaration.returnTarget === 'clerk'"
+        class="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-xs sm:text-sm text-blue-900 dark:text-blue-200"
+      >
+        <strong>Internal Office Update:</strong>
+        The Municipal Assessor asked the Assessment Clerk to update encoded property details for this declaration. No action is needed from you at this time.
+      </div>
+
+      <div
+        v-else-if="declaration.status === 'Pending_Assessor_Review'"
+        class="p-4 rounded-xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 text-xs sm:text-sm text-teal-900 dark:text-teal-200"
+      >
+        <strong>Under Municipal Assessor Document Review:</strong>
+        Your declaration and supporting documents have been sent directly to the Municipal Assessor. Once approved, your filing will proceed to the Assessment Clerk for property encoding and appraisal.
       </div>
 
       <div
         v-else-if="declaration.status === 'Pending_Intake' || declaration.status === 'Under_Review' || declaration.status === 'On_Hold'"
         class="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-xs sm:text-sm text-blue-900 dark:text-blue-200"
       >
-        <strong>Awaiting Office Review:</strong>
+        <strong>{{ declaration.status === 'Pending_Intake' ? 'Documents Approved — For Clerk Encoding:' : 'Awaiting Office Review:' }}</strong>
         {{
           declaration.status === 'Pending_Intake'
-            ? 'Your online declaration and documents are currently queued for Assessment Clerk verification, PIN assignment, and appraisal computation.'
+            ? 'Your supporting documents were approved by the Municipal Assessor and forwarded to the Assessment Clerk for property encoding, BLGF PIN assignment, and appraisal.'
             : declaration.status === 'On_Hold'
               ? `Your declaration is temporarily on hold for field/record verification.${declaration.holdReason ? ` Reason: ${declaration.holdReason}` : ''}`
-              : 'Your declaration passed clerk verification and appraisal and is now under Municipal Assessor review for final approval and Tax Declaration issuance.'
+              : 'Your property encoding and appraisal are complete and now awaiting final Municipal Assessor sign-off and Tax Declaration issuance.'
         }}
+      </div>
+
+      <div
+        v-else-if="declaration.status === 'Rejected'"
+        role="alert"
+        class="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 space-y-1.5 text-xs sm:text-sm text-red-900 dark:text-red-200"
+      >
+        <p class="font-bold text-red-800 dark:text-red-300">Declaration Rejected by Municipal Assessor</p>
+        <p class="whitespace-pre-wrap">{{ declaration.remarks || 'No rejection reason was provided.' }}</p>
       </div>
 
       <div
@@ -188,7 +217,7 @@
             class="px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-sm transition"
             @click="handleSubmitOrResubmit"
           >
-            {{ submitting ? 'Submitting...' : declaration.status === 'Returned' ? 'Resubmit to Assessor’s Office' : 'Submit to Assessor’s Office' }}
+            {{ submitting ? 'Submitting...' : declaration.status === 'Returned' ? 'Resubmit to Municipal Assessor' : 'Submit to Municipal Assessor' }}
           </button>
         </div>
       </div>
@@ -389,7 +418,7 @@
             v-else
             class="pt-3 border-t border-gray-100 dark:border-gray-700 text-gray-500 dark:text-gray-400"
           >
-            Property details (title number, area, barangay, boundaries, buildings, and plants/trees) will appear here once encoded by the Assessment Clerk from your uploaded documents.
+            Property details (title number, area, barangay, boundaries, buildings, and plants/trees) will appear here once your supporting documents are approved by the Municipal Assessor and encoded by the Assessment Clerk.
           </p>
 
           <div
@@ -571,7 +600,9 @@ const submitting = ref(false)
 const submitError = ref('')
 
 const canModify = computed(
-  () => declaration.value?.status === 'Draft' || declaration.value?.status === 'Returned',
+  () =>
+    declaration.value?.status === 'Draft' ||
+    (declaration.value?.status === 'Returned' && declaration.value?.returnTarget !== 'clerk'),
 )
 
 const hasEncodedPropertyDetails = computed(() => {
@@ -729,16 +760,18 @@ const handleSubmitOrResubmit = async () => {
   }
 }
 
-const friendlyStatusLabel = (status: string): string => {
+const friendlyStatusLabel = (status: string, returnTarget?: string | null): string => {
   switch (status) {
+    case 'Pending_Assessor_Review':
+      return 'Under Assessor Document Review'
     case 'Pending_Intake':
-      return 'Pending Clerk Intake'
+      return 'Documents Approved — For Clerk Encoding'
     case 'Under_Review':
-      return 'Under Assessor Review'
+      return 'Final Assessor Review'
     case 'On_Hold':
       return 'On Hold (Verification)'
     case 'Returned':
-      return 'Returned for Correction'
+      return returnTarget === 'clerk' ? 'Office Updating Encoded Details' : 'Returned for Correction'
     case 'Active':
       return 'Approved & Active'
     default:

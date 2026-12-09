@@ -98,6 +98,7 @@ class ApplicationWorkflowService
         return DB::transaction(function () use ($application, $user) {
             $wasPendingIntake = $application->status === ApplicationStatus::PendingIntake;
             $application->intake_completeness = 'Complete';
+            $application->return_target = null;
             $this->documents->refreshApplicationVerificationStatus($application);
             if ($application->tax_exempt) {
                 $application->exemption_claim_status = ExemptionClaimStatus::PendingReview;
@@ -179,6 +180,7 @@ class ApplicationWorkflowService
             $this->assertReadyForSubmission($application);
 
             $application->intake_completeness = 'Complete';
+            $application->return_target = null;
             if ($application->tax_exempt) {
                 $application->exemption_claim_status = ExemptionClaimStatus::PendingReview;
                 $application->exemption_claimed_at = $application->exemption_claimed_at ?? now();
@@ -250,15 +252,14 @@ class ApplicationWorkflowService
         return DB::transaction(function () use ($application, $user) {
             $screening = $this->intakeAutomation->screen($application);
             $autoPriorPassed = (bool) ($screening['autoPriorCheckPassed'] ?? false);
-            $shouldAutoForward = $this->isSettingEnabled('autoForwardCleanOnlineFilings', false)
-                && (bool) ($screening['canAutoForward'] ?? false);
 
             if ($autoPriorPassed) {
                 $application->prior_record_search_confirmed = true;
             }
 
-            $application->intake_completeness = $shouldAutoForward ? 'Complete' : 'Submitted Online';
+            $application->intake_completeness = 'Submitted Online';
             $application->verification_status = 'Unverified';
+            $application->return_target = null;
             $application->taxpayer_submitted_at = now();
             $application->taxpayer_attested_at = now();
             if ($application->tax_exempt) {
@@ -280,74 +281,33 @@ class ApplicationWorkflowService
                 );
             }
 
-            if ($shouldAutoForward) {
-                $this->transition(
-                    application: $application,
-                    to: ApplicationStatus::UnderReview,
-                    user: $user,
-                    expectedFrom: [ApplicationStatus::Draft],
-                    remarks: 'Submitted online by Taxpayer and automatically routed to Municipal Assessor (all pre-intake checks passed).',
-                    updateAssessorAction: false,
-                    actionLabel: 'Auto-Forwarded to Assessor',
-                );
+            $this->transition(
+                application: $application,
+                to: ApplicationStatus::PendingAssessorReview,
+                user: $user,
+                expectedFrom: [ApplicationStatus::Draft],
+                remarks: 'Submitted online by Taxpayer directly for Municipal Assessor document review',
+                updateAssessorAction: false,
+                actionLabel: 'Submitted Online by Taxpayer',
+            );
 
-                $this->notifications->notifyRole(
-                    UserRole::MunicipalAssessor,
-                    "Auto-Forwarded Online Declaration ({$application->intake_ref})",
-                    "{$application->taxpayer_name} submitted clean online declaration {$application->intake_ref} ({$application->barangay}), which passed all automated pre-intake checks.",
-                    'registration_pending',
-                    "/assessor/review/{$application->id}",
-                );
+            $titleType = $application->propertyDetail?->title_type ?: 'Property';
+            $this->notifications->notifyRole(
+                UserRole::MunicipalAssessor,
+                "New Taxpayer Documents for Review ({$application->intake_ref})",
+                "{$application->taxpayer_name} submitted online {$titleType} declaration documents ({$application->intake_ref}) directly for Municipal Assessor review.",
+                'registration_pending',
+                "/assessor/review/{$application->id}",
+            );
 
-                $this->notifications->notifyRole(
-                    UserRole::AssessmentClerk,
-                    "Clean Online Submission Auto-Forwarded ({$application->intake_ref})",
-                    "{$application->intake_ref} ({$application->taxpayer_name}) passed automated screening (100%) and was routed straight to the Municipal Assessor.",
+            if ($application->taxpayer_id) {
+                $this->notifications->notifyTaxpayer(
+                    $application->taxpayer_id,
+                    "Declaration Submitted for Assessor Review ({$application->intake_ref})",
+                    "Your online property declaration {$application->intake_ref} and supporting documents have been sent directly to the Municipal Assessor for review.",
                     'info',
-                    "/clerk/properties/{$application->id}",
+                    "/taxpayer/declarations/{$application->id}",
                 );
-
-                if ($application->taxpayer_id) {
-                    $this->notifications->notifyTaxpayer(
-                        $application->taxpayer_id,
-                        "Declaration Received & Forwarded ({$application->intake_ref})",
-                        "Your online declaration {$application->intake_ref} passed automated pre-intake verification and is now under Municipal Assessor review.",
-                        'info',
-                        "/taxpayer/declarations/{$application->id}",
-                    );
-                }
-            } else {
-                $this->transition(
-                    application: $application,
-                    to: ApplicationStatus::PendingIntake,
-                    user: $user,
-                    expectedFrom: [ApplicationStatus::Draft],
-                    remarks: 'Submitted online by Taxpayer for Assessment Clerk intake verification',
-                    updateAssessorAction: false,
-                    actionLabel: 'Submitted Online by Taxpayer',
-                );
-
-                $screeningHint = $screening['verdict'] === 'ready'
-                    ? 'Automated pre-check PASSED (ready for 1-click Fast-Track).'
-                    : 'Automated pre-check flagged items for review.';
-
-                $this->notifications->notifyRole(
-                    UserRole::AssessmentClerk,
-                    "New Online Taxpayer Submission ({$application->intake_ref})",
-                    "{$application->taxpayer_name} submitted property declaration {$application->intake_ref} ({$application->barangay}). {$screeningHint}",
-                    'registration_pending',
-                    "/clerk/properties/{$application->id}",
-                );
-
-                if ($application->taxpayer_id) {
-                    $this->notifications->notifyTaxpayer(
-                        $application->taxpayer_id,
-                        "Declaration Submitted ({$application->intake_ref})",
-                        "Your online property declaration {$application->intake_ref} has been received by the Municipal Assessor's Office for intake verification.",
-                        'info',
-                        "/taxpayer/declarations/{$application->id}",
-                    );
-                }
             }
 
             $this->notices->generateReceivingSlip($application, $user);
@@ -364,9 +324,9 @@ class ApplicationWorkflowService
             ]);
         }
 
-        if ($application->status !== ApplicationStatus::Returned) {
+        if ($application->status !== ApplicationStatus::Returned || $application->return_target === 'clerk') {
             throw ValidationException::withMessages([
-                'status' => 'Only Returned declarations can be resubmitted.',
+                'status' => 'Only declarations returned to the taxpayer can be resubmitted from the Taxpayer Portal.',
             ]);
         }
 
@@ -382,15 +342,14 @@ class ApplicationWorkflowService
         return DB::transaction(function () use ($application, $user, $notes) {
             $screening = $this->intakeAutomation->screen($application);
             $autoPriorPassed = (bool) ($screening['autoPriorCheckPassed'] ?? false);
-            $shouldAutoForward = $this->isSettingEnabled('autoForwardCleanOnlineFilings', false)
-                && (bool) ($screening['canAutoForward'] ?? false);
 
             if ($autoPriorPassed) {
                 $application->prior_record_search_confirmed = true;
             }
 
-            $application->intake_completeness = $shouldAutoForward ? 'Complete' : 'Submitted Online';
+            $application->intake_completeness = 'Submitted Online';
             $application->correction_notes = $notes;
+            $application->return_target = null;
             $application->taxpayer_submitted_at = now();
             $application->taxpayer_attested_at = now();
             if ($application->tax_exempt) {
@@ -401,45 +360,116 @@ class ApplicationWorkflowService
 
             $this->documents->refreshApplicationVerificationStatus($application);
 
-            if ($shouldAutoForward) {
-                $this->transition(
-                    application: $application,
-                    to: ApplicationStatus::UnderReview,
-                    user: $user,
-                    expectedFrom: [ApplicationStatus::Returned],
-                    remarks: "Resubmitted by Taxpayer & auto-forwarded to Assessor: {$notes}",
-                    updateAssessorAction: false,
-                    actionLabel: 'Auto-Forwarded to Assessor',
-                );
+            $this->transition(
+                application: $application,
+                to: ApplicationStatus::PendingAssessorReview,
+                user: $user,
+                expectedFrom: [ApplicationStatus::Returned],
+                remarks: "Resubmitted by Taxpayer for Municipal Assessor document review: {$notes}",
+                updateAssessorAction: false,
+                actionLabel: 'Resubmitted Online by Taxpayer',
+            );
 
-                $this->notifications->notifyRole(
-                    UserRole::MunicipalAssessor,
-                    "Resubmitted Declaration Auto-Forwarded ({$application->intake_ref})",
-                    "{$application->taxpayer_name} corrected and resubmitted {$application->intake_ref} (passed automated pre-check): {$notes}",
-                    'registration_pending',
-                    "/assessor/review/{$application->id}",
-                );
-            } else {
-                $this->transition(
-                    application: $application,
-                    to: ApplicationStatus::PendingIntake,
-                    user: $user,
-                    expectedFrom: [ApplicationStatus::Returned],
-                    remarks: "Resubmitted by Taxpayer: {$notes}",
-                    updateAssessorAction: false,
-                    actionLabel: 'Resubmitted Online by Taxpayer',
-                );
+            $this->notifications->notifyRole(
+                UserRole::MunicipalAssessor,
+                "Taxpayer Resubmitted Documents ({$application->intake_ref})",
+                "{$application->taxpayer_name} uploaded replacement documents and resubmitted {$application->intake_ref} for Municipal Assessor review: {$notes}",
+                'registration_pending',
+                "/assessor/review/{$application->id}",
+            );
 
-                $this->notifications->notifyRole(
-                    UserRole::AssessmentClerk,
-                    "Taxpayer Resubmitted Documents ({$application->intake_ref})",
-                    "{$application->taxpayer_name} updated and resubmitted {$application->intake_ref}: {$notes}",
-                    'registration_pending',
-                    "/clerk/properties/{$application->id}",
+            if ($application->taxpayer_id) {
+                $this->notifications->notifyTaxpayer(
+                    $application->taxpayer_id,
+                    "Declaration Resubmitted to Assessor ({$application->intake_ref})",
+                    "Your updated documents for {$application->intake_ref} have been resubmitted directly to the Municipal Assessor for review.",
+                    'info',
+                    "/taxpayer/declarations/{$application->id}",
                 );
             }
 
             $this->notices->generateReceivingSlip($application, $user);
+
+            return $application->fresh();
+        });
+    }
+
+    /**
+     * Stage 1 Municipal Assessor Document Review approval:
+     * Approves a taxpayer's uploaded supporting documents and forwards the filing
+     * to the Assessment Clerk (`Pending_Intake`) for property encoding, BLGF PIN assignment, and appraisal.
+     */
+    public function approveDocumentsForEncoding(Application $application, User $assessor, ?string $remarks = null): Application
+    {
+        if ($application->status !== ApplicationStatus::PendingAssessorReview) {
+            throw ValidationException::withMessages([
+                'status' => 'Only submissions awaiting Municipal Assessor document review can be approved for clerk encoding.',
+            ]);
+        }
+
+        $application->loadMissing(['propertyDetail', 'technicalData', 'currentDocuments']);
+
+        $rejected = $this->documents->rejectedDocuments($application);
+        if (count($rejected) > 0) {
+            throw ValidationException::withMessages([
+                'documents' => 'Cannot approve for encoding while documents are flagged/rejected: '.implode(', ', $rejected).'. Return the submission to the taxpayer for replacement instead.',
+            ]);
+        }
+
+        $missing = $this->documents->missingRequired($application);
+        if (count($missing) > 0) {
+            throw ValidationException::withMessages([
+                'documents' => 'Cannot approve for encoding while required documents are missing: '.implode(', ', $missing).'.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($application, $assessor, $remarks) {
+            $note = trim((string) $remarks) ?: 'Supporting documents reviewed and approved by Municipal Assessor for Assessment Clerk encoding.';
+
+            // Mark all currently uploaded taxpayer documents as Verified upon Assessor sign-off
+            $this->documents->verifyAllUploaded(
+                $application,
+                $assessor,
+                'Verified by Municipal Assessor during Stage 1 document review',
+            );
+            $this->documents->refreshApplicationVerificationStatus($application);
+
+            $application->remarks = $note;
+            $application->hold_reason = null;
+            $application->return_target = null;
+            $application->reviewed_by = $assessor->id;
+            $application->reviewed_at = now();
+            $application->docs_approved_by = $assessor->id;
+            $application->docs_approved_at = now();
+
+            $this->transition(
+                application: $application,
+                to: ApplicationStatus::PendingIntake,
+                user: $assessor,
+                expectedFrom: [ApplicationStatus::PendingAssessorReview],
+                remarks: $note,
+                updateAssessorAction: true,
+                assessorAction: 'Documents Approved',
+                actionLabel: 'Approved Documents for Encoding',
+            );
+
+            $this->notifications->notifyRole(
+                UserRole::AssessmentClerk,
+                "Assessor-Approved Docs Ready for Encoding ({$application->intake_ref})",
+                "Municipal Assessor {$assessor->full_name} approved {$application->taxpayer_name}'s documents ({$application->intake_ref}). Open the Registration & Appraisal Wizard to encode property details, assign BLGF PIN, and compute valuation.",
+                'registration_pending',
+                "/clerk/properties/{$application->id}",
+            );
+
+            if ($application->taxpayer_id) {
+                $this->notifications->notifyTaxpayer(
+                    $application->taxpayer_id,
+                    "Documents Approved — Forwarded for Encoding ({$application->intake_ref})",
+                    "Your supporting documents for {$application->intake_ref} have been approved by the Municipal Assessor and forwarded to the Assessment Clerk for property encoding and appraisal.",
+                    'info',
+                    "/taxpayer/declarations/{$application->id}",
+                );
+            }
 
             return $application->fresh();
         });
@@ -455,6 +485,7 @@ class ApplicationWorkflowService
 
         return DB::transaction(function () use ($application, $user, $reason) {
             $application->remarks = $reason;
+            $application->return_target = 'taxpayer';
             $application->return_count = ((int) $application->return_count) + 1;
 
             $this->transition(
@@ -485,9 +516,9 @@ class ApplicationWorkflowService
 
     public function resubmit(Application $application, User $user, ?string $correctionNotes = null): Application
     {
-        if ($application->status !== ApplicationStatus::Returned) {
+        if ($application->status !== ApplicationStatus::Returned || $application->return_target === 'taxpayer') {
             throw ValidationException::withMessages([
-                'status' => 'Only returned applications can be resubmitted.',
+                'status' => 'Only applications returned to the Assessment Clerk can be resubmitted by staff.',
             ]);
         }
 
@@ -503,6 +534,7 @@ class ApplicationWorkflowService
         return DB::transaction(function () use ($application, $user, $notes) {
             $application->intake_completeness = 'Complete';
             $application->correction_notes = $notes;
+            $application->return_target = null;
             if ($application->tax_exempt) {
                 $application->exemption_claim_status = ExemptionClaimStatus::PendingReview;
                 $application->exemption_claimed_at = $application->exemption_claimed_at ?? now();
@@ -811,45 +843,66 @@ class ApplicationWorkflowService
     public function return(Application $application, User $user, string $reason): Application
     {
         return DB::transaction(function () use ($application, $user, $reason) {
+            $fromStage1 = $application->status === ApplicationStatus::PendingAssessorReview;
+
             $application->remarks = $reason;
             $application->hold_reason = null;
             $application->reviewed_by = $user->id;
             $application->reviewed_at = now();
             $application->return_count = ((int) $application->return_count) + 1;
+            $application->return_target = $fromStage1 ? 'taxpayer' : 'clerk';
 
             $this->transition(
                 application: $application,
                 to: ApplicationStatus::Returned,
                 user: $user,
-                expectedFrom: [ApplicationStatus::UnderReview, ApplicationStatus::OnHold],
+                expectedFrom: [
+                    ApplicationStatus::PendingAssessorReview,
+                    ApplicationStatus::UnderReview,
+                    ApplicationStatus::OnHold,
+                ],
                 remarks: $reason,
                 updateAssessorAction: true,
-                assessorAction: 'Returned',
-                actionLabel: 'Returned for Correction',
+                assessorAction: $fromStage1 ? 'Returned to Taxpayer' : 'Returned',
+                actionLabel: $fromStage1 ? 'Returned to Taxpayer' : 'Returned for Correction',
             );
 
-            $assessment = $application->assessment;
-            if ($assessment && in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
-                $this->assessments->returnToClerk($assessment, $user, $reason, notifyClerk: false);
+            if (! $fromStage1) {
+                $assessment = $application->assessment;
+                if ($assessment && in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
+                    $this->assessments->returnToClerk($assessment, $user, $reason, notifyClerk: false);
+                }
             }
 
             $this->notices->generateDeficiencyNotice($application, $user, $reason);
 
-            $this->notifyClerk(
-                $application,
-                "Registration Returned for Correction ({$application->intake_ref})",
-                "Municipal Assessor {$user->full_name} returned {$application->intake_ref}: {$reason}",
-                'registration_denied',
-            );
-
-            if ($application->taxpayer_id && $application->submission_channel === 'taxpayer_portal') {
-                $this->notifications->notifyTaxpayer(
-                    $application->taxpayer_id,
-                    "Action Required: Declaration Returned ({$application->intake_ref})",
-                    "Your declaration {$application->intake_ref} was returned for correction: {$reason}",
+            if ($fromStage1) {
+                if ($application->taxpayer_id) {
+                    $this->notifications->notifyTaxpayer(
+                        $application->taxpayer_id,
+                        "Action Required: Corrections Requested ({$application->intake_ref})",
+                        "Municipal Assessor {$user->full_name} returned your submitted documents for {$application->intake_ref}: {$reason}",
+                        'registration_denied',
+                        "/taxpayer/declarations/{$application->id}",
+                    );
+                }
+            } else {
+                $this->notifyClerk(
+                    $application,
+                    "Registration Returned for Correction ({$application->intake_ref})",
+                    "Municipal Assessor {$user->full_name} returned {$application->intake_ref}: {$reason}",
                     'registration_denied',
-                    "/taxpayer/declarations/{$application->id}",
                 );
+
+                if ($application->taxpayer_id && $application->submission_channel === 'taxpayer_portal') {
+                    $this->notifications->notifyTaxpayer(
+                        $application->taxpayer_id,
+                        "Update: Clerk Updating Encoded Details ({$application->intake_ref})",
+                        "The Municipal Assessor returned encoded details for {$application->intake_ref} to the Assessment Clerk for internal correction. No action is needed from you at this time.",
+                        'info',
+                        "/taxpayer/declarations/{$application->id}",
+                    );
+                }
             }
 
             return $application->fresh();
@@ -859,8 +912,11 @@ class ApplicationWorkflowService
     public function reject(Application $application, User $user, string $reason): Application
     {
         return DB::transaction(function () use ($application, $user, $reason) {
+            $fromStage1 = $application->status === ApplicationStatus::PendingAssessorReview;
+
             $application->remarks = $reason;
             $application->hold_reason = null;
+            $application->return_target = null;
             $application->reviewed_by = $user->id;
             $application->reviewed_at = now();
             $application->rejected_at = now();
@@ -872,30 +928,38 @@ class ApplicationWorkflowService
                 application: $application,
                 to: ApplicationStatus::Rejected,
                 user: $user,
-                expectedFrom: [ApplicationStatus::UnderReview, ApplicationStatus::OnHold],
+                expectedFrom: [
+                    ApplicationStatus::PendingAssessorReview,
+                    ApplicationStatus::UnderReview,
+                    ApplicationStatus::OnHold,
+                ],
                 remarks: $reason,
                 updateAssessorAction: true,
                 assessorAction: 'Rejected',
                 actionLabel: 'Rejected',
             );
 
-            $assessment = $application->assessment;
-            if ($assessment && in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
-                $this->assessments->reject($assessment, $user, $reason, notifyClerk: false);
+            if (! $fromStage1) {
+                $assessment = $application->assessment;
+                if ($assessment && in_array($assessment->status, ['UnderReview', 'Approved'], true)) {
+                    $this->assessments->reject($assessment, $user, $reason, notifyClerk: false);
+                }
+
+                $this->notifyClerk(
+                    $application,
+                    "Registration Rejected ({$application->intake_ref})",
+                    "Municipal Assessor {$user->full_name} rejected {$application->intake_ref}: {$reason}",
+                    'registration_denied',
+                );
             }
 
-            $this->notifyClerk(
-                $application,
-                "Registration Rejected ({$application->intake_ref})",
-                "Municipal Assessor {$user->full_name} rejected {$application->intake_ref}: {$reason}",
-                'registration_denied',
-            );
+            $this->notices->generateRejectionNotice($application, $user, $reason);
 
-            if ($application->taxpayer_id && $application->submission_channel === 'taxpayer_portal') {
+            if ($application->taxpayer_id && ($fromStage1 || $application->submission_channel === 'taxpayer_portal')) {
                 $this->notifications->notifyTaxpayer(
                     $application->taxpayer_id,
                     "Declaration Rejected ({$application->intake_ref})",
-                    "Your declaration {$application->intake_ref} was not approved: {$reason}",
+                    "Municipal Assessor {$user->full_name} rejected your declaration {$application->intake_ref}: {$reason}",
                     'registration_denied',
                     "/taxpayer/declarations/{$application->id}",
                 );
@@ -1118,7 +1182,7 @@ class ApplicationWorkflowService
         // 6. Appraisal & Valuation draft completeness (Option B unified clerk pipeline)
         $assessment = $application->assessment()->with('items')->first();
         if (! $assessment || $assessment->items->isEmpty()) {
-            $errors['assessment'] = ['Complete and save the Appraisal & Valuation draft (Step 6) before submitting the packet to the Municipal Assessor.'];
+            $errors['assessment'] = ['Complete and save the Appraisal & Valuation draft (Step 5) before submitting the packet to the Municipal Assessor.'];
         } else {
             try {
                 $this->assessments->validateReadyForSubmission($assessment);
@@ -1212,7 +1276,8 @@ class ApplicationWorkflowService
     {
         return match ($status) {
             ApplicationStatus::Draft => 'Draft',
-            ApplicationStatus::PendingIntake => 'Pending Clerk Intake',
+            ApplicationStatus::PendingAssessorReview => 'Pending Assessor Review',
+            ApplicationStatus::PendingIntake => 'For Clerk Encoding',
             ApplicationStatus::UnderReview => 'Under Review',
             ApplicationStatus::OnHold => 'On Hold',
             ApplicationStatus::Returned => 'Returned',

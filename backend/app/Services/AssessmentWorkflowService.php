@@ -42,14 +42,17 @@ class AssessmentWorkflowService
             ]);
         }
 
-        if (! in_array($application->status, [
-            ApplicationStatus::Draft,
-            ApplicationStatus::PendingIntake,
-            ApplicationStatus::Returned,
-            ApplicationStatus::Active,
-        ], true)) {
+        if (
+            ! in_array($application->status, [
+                ApplicationStatus::Draft,
+                ApplicationStatus::PendingIntake,
+                ApplicationStatus::Returned,
+                ApplicationStatus::Active,
+            ], true)
+            || ($application->status === ApplicationStatus::Returned && $application->return_target === 'taxpayer')
+        ) {
             throw ValidationException::withMessages([
-                'application' => 'Assessments can only be drafted while an application is Draft, Pending Intake, Returned, or Active.',
+                'application' => 'Assessments can only be drafted while an application is Draft, For Clerk Encoding, Returned to Clerk, or Active.',
             ]);
         }
 
@@ -204,12 +207,15 @@ class AssessmentWorkflowService
             return null;
         }
 
-        if (! in_array($application->status, [
-            ApplicationStatus::Draft,
-            ApplicationStatus::PendingIntake,
-            ApplicationStatus::Returned,
-            ApplicationStatus::Active,
-        ], true)) {
+        if (
+            ! in_array($application->status, [
+                ApplicationStatus::Draft,
+                ApplicationStatus::PendingIntake,
+                ApplicationStatus::Returned,
+                ApplicationStatus::Active,
+            ], true)
+            || ($application->status === ApplicationStatus::Returned && $application->return_target === 'taxpayer')
+        ) {
             return null;
         }
 

@@ -57,15 +57,18 @@ class Application extends Model
         'checklist_version',
         'created_by',
         'reviewed_by',
+        'docs_approved_by',
         'submitted_at',
         'taxpayer_submitted_at',
         'taxpayer_attested_at',
         'reviewed_at',
+        'docs_approved_at',
         'approved_at',
         'rejected_at',
         'held_at',
         'hold_reason',
         'return_count',
+        'return_target',
     ];
 
     protected function casts(): array
@@ -78,6 +81,7 @@ class Application extends Model
             'taxpayer_submitted_at' => 'datetime',
             'taxpayer_attested_at' => 'datetime',
             'reviewed_at' => 'datetime',
+            'docs_approved_at' => 'datetime',
             'approved_at' => 'datetime',
             'rejected_at' => 'datetime',
             'held_at' => 'datetime',
@@ -128,6 +132,11 @@ class Application extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    public function docsApprover(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'docs_approved_by');
     }
 
     public function propertyDetail(): HasOne

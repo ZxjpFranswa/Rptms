@@ -235,7 +235,7 @@
                   Drag &amp; drop files here, or browse to assign
                 </p>
                 <p class="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-                  PDF, JPG, PNG, or WEBP · Max 10 MB per file
+                  PDF, JPG, PNG, or WEBP · Max 10 MB per file · Images auto-optimized before upload
                 </p>
                 <div class="mt-2.5">
                   <label

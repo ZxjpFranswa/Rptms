@@ -12,6 +12,7 @@ import {
   resubmitApplication as resubmitApplicationApi,
   returnApplicationToTaxpayer as returnApplicationToTaxpayerApi,
   submitApplication as submitApplicationApi,
+  approveDocumentsForEncodingApi,
   approveApplication,
   holdApplication,
   resumeReviewApplication,
@@ -24,6 +25,7 @@ import { parseApiError } from '@/services/apiError'
 
 export type PropertyStatus =
   | 'Draft'
+  | 'Pending_Assessor_Review'
   | 'Pending_Intake'
   | 'Under_Review'
   | 'On_Hold'
@@ -88,7 +90,10 @@ export interface DuplicateCheckResult {
 
 export interface ApplicationSummary {
   total: number
+  queueTotal?: number
   draft: number
+  pendingAssessorReview?: number
+  overduePendingAssessorReview?: number
   pendingIntake?: number
   readyForFastTrack?: number
   overduePendingIntake?: number
@@ -96,6 +101,8 @@ export interface ApplicationSummary {
   underReview: number
   onHold: number
   returned: number
+  returnedToClerk?: number
+  returnedToTaxpayer?: number
   active: number
   rejected: number
   activeProperties: number
@@ -167,12 +174,15 @@ export interface PropertyApplication {
   verificationStatus?: string
   intakeCompleteness?: string
   returnCount?: number
+  returnTarget?: 'taxpayer' | 'clerk' | null
   createdByName?: string
   reviewedByName?: string
+  docsApprovedByName?: string | null
   submittedAt?: string
   taxpayerSubmittedAt?: string | null
   taxpayerAttestedAt?: string | null
   reviewedAt?: string
+  docsApprovedAt?: string | null
   approvedAt?: string
   rejectedAt?: string
   heldAt?: string | null
@@ -276,11 +286,16 @@ export interface PropertyApplication {
 
 const emptySummary = (): ApplicationSummary => ({
   total: 0,
+  queueTotal: 0,
   draft: 0,
+  pendingAssessorReview: 0,
+  overduePendingAssessorReview: 0,
   pendingIntake: 0,
   underReview: 0,
   onHold: 0,
   returned: 0,
+  returnedToClerk: 0,
+  returnedToTaxpayer: 0,
   active: 0,
   rejected: 0,
   activeProperties: 0,
@@ -306,7 +321,12 @@ export const usePropertyStore = defineStore('property', () => {
   const error = ref<string | null>(null)
 
   const reviewQueue = computed(() =>
-    registrations.value.filter((r) => r.status === 'Under_Review' || r.status === 'On_Hold'),
+    registrations.value.filter(
+      (r) =>
+        r.status === 'Pending_Assessor_Review' ||
+        r.status === 'Under_Review' ||
+        r.status === 'On_Hold',
+    ),
   )
 
   const upsertLocal = (app: PropertyApplication) => {
@@ -416,6 +436,12 @@ export const usePropertyStore = defineStore('property', () => {
     return reg
   }
 
+  const assessorApproveDocuments = async (id: string, remarks?: string) => {
+    const reg = await approveDocumentsForEncodingApi(id, remarks)
+    upsertLocal(reg)
+    return reg
+  }
+
   const assessorApprove = async (
     id: string,
     remarks: string,
@@ -472,6 +498,7 @@ export const usePropertyStore = defineStore('property', () => {
     fastTrackApplication,
     resubmitApplication,
     returnToTaxpayer,
+    assessorApproveDocuments,
     assessorApprove,
     assessorHold,
     assessorResumeReview,

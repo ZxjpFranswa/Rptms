@@ -11,6 +11,8 @@ import type {
 export interface ApplicationsQueryParams {
   status?: string
   review?: boolean
+  clerk_actionable?: boolean
+  exclude_active?: boolean
   search?: string
   barangay?: string
   property_type?: string
@@ -93,6 +95,8 @@ export async function fetchApplicationsPaginated(
       params: {
         status: params?.status || undefined,
         review: params?.review ? '1' : undefined,
+        clerk_actionable: params?.clerk_actionable ? '1' : undefined,
+        exclude_active: params?.exclude_active ? '1' : undefined,
         search: params?.search || undefined,
         barangay: params?.barangay || undefined,
         property_type: params?.property_type || undefined,
@@ -287,6 +291,17 @@ export async function returnApplicationToTaxpayer(
   const { data } = await useApi().post<PropertyApplication>(
     `${endpoints.applications}/${id}/return-to-taxpayer`,
     { reason },
+  )
+  return data
+}
+
+export async function approveDocumentsForEncodingApi(
+  id: string,
+  remarks?: string,
+): Promise<PropertyApplication> {
+  const { data } = await useApi().post<PropertyApplication>(
+    `${endpoints.applications}/${id}/approve-documents`,
+    { remarks: remarks || undefined },
   )
   return data
 }
