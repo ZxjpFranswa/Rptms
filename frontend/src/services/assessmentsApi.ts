@@ -42,6 +42,8 @@ export interface AssessmentItemInput {
     quantity_trees?: number
     unit?: string
     standard_unit_value?: number
+    area_unit?: 'sq.m' | 'hectares'
+    declared_area?: number
     [key: string]: unknown
   }
 }

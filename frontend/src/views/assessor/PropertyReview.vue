@@ -957,6 +957,8 @@
               :default-classification="property.property?.landClassification || property.propertyType || 'Residential'"
               :default-actual-use="property.property?.actualUse || ''"
               :default-area="property.property?.totalAreaSqm ?? toAreaSqm(property.property?.totalArea, property.property?.areaUnit)"
+              :default-area-unit="property.property?.areaUnit || 'sq.m'"
+              :default-declared-area="Number(property.property?.totalArea ?? 0)"
               :default-buildings="property.technical?.buildings ?? []"
               :default-plants-trees="property.technical?.plantsTrees ?? []"
               :tax-exempt="!!property.taxExempt"

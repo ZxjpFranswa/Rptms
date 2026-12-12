@@ -141,44 +141,151 @@
           <!-- Wizard Single-Source-of-Truth Guidance -->
           <div
             v-if="embeddedInWizard"
-            class="rounded-xl border border-primary-200 bg-primary-50/70 px-4 py-3 text-xs text-primary-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+            class="rounded-xl border border-primary-200 bg-primary-50/70 px-4 py-3 text-xs text-primary-950"
           >
-            <div>
-              <p class="font-bold text-primary-900">Appraisal &amp; Improvements (Land synced from Step 3)</p>
-              <p class="text-primary-800 mt-0.5">
-                Land classification and declared area are locked to Step 3 so Registration and Appraisal never diverge. Set Land SMV details below, and add or edit Buildings and Plants/Trees directly here — required document slots on Step 6 update automatically when saved.
-              </p>
-            </div>
-            <div v-if="canEdit" class="flex items-center gap-2 flex-shrink-0">
-              <button
-                type="button"
-                class="px-2.5 py-1.5 rounded-lg font-semibold bg-white text-primary-800 border border-primary-300 hover:bg-primary-100 whitespace-nowrap transition"
-                @click="emit('editStep', 2)"
-              >
-                Edit Land (Step 3)
-              </button>
-            </div>
+            <p class="font-bold text-primary-900">Appraisal, Property Identifiers &amp; Improvements</p>
+            <p class="text-primary-800 mt-0.5">
+              Encode Property Identifiers (BLGF PIN &amp; ARP), Land Classification &amp; Area, SMV details, and any Buildings or Plants/Trees directly here. Saving updates the registration record and Step 5 document requirements automatically.
+            </p>
           </div>
 
-          <!-- Record header and RPVARA guidance -->
-          <div class="bg-white rounded-xl border border-gray-200 p-4 space-y-4">
-            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <label class="text-sm">
-                <span class="block font-medium text-gray-700 mb-1">PIN (Locked to Registration)</span>
-                <input v-model="form.pin" disabled class="field font-mono bg-gray-50" />
-              </label>
-              <label class="text-sm">
-                <span class="block font-medium text-gray-700 mb-1">
-                  {{ embeddedInWizard ? 'ARP / Prev. TD (Locked to Step 3)' : 'ARP Number' }}
+          <!-- Property Identifiers, Effectivity & RPVARA guidance -->
+          <div class="bg-white rounded-xl border border-gray-200 p-5 space-y-5">
+            <!-- Property Identifiers -->
+            <div class="space-y-3">
+              <div class="flex items-start justify-between gap-3 flex-wrap">
+                <div class="flex items-center gap-2">
+                  <IdentificationIcon class="w-4 h-4 text-primary-700 flex-shrink-0" />
+                  <h4 class="text-xs font-bold uppercase tracking-wider text-primary-800">
+                    Property Identifiers
+                  </h4>
+                </div>
+                <span
+                  v-if="!isPinLocked"
+                  class="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-900"
+                >
+                  Required before submission
                 </span>
-                <input v-model="form.arp_number" :disabled="!canEdit || embeddedInWizard" class="field" />
-              </label>
+                <span
+                  v-else-if="role === 'clerk'"
+                  class="text-[11px] font-semibold px-2 py-0.5 rounded bg-gray-100 text-gray-600"
+                >
+                  Locked to Property Record
+                </span>
+              </div>
+              <p class="text-xs text-gray-500 -mt-1.5">
+                The next available BLGF PIN is generated automatically from the selected barangay (editable if this parcel already has a Tax Map PIN). The Municipal Assessor confirms this PIN upon final approval.
+              </p>
+
+              <!-- Live PIN / ARP Duplicate Detection Alert -->
+              <div
+                v-if="pinDuplicateMatches.length > 0"
+                role="alert"
+                :class="[
+                  'p-3.5 rounded-xl border text-xs space-y-1',
+                  hasBlockingPinDuplicate
+                    ? 'bg-red-50 border-red-300 text-red-900'
+                    : 'bg-amber-50 border-amber-300 text-amber-900',
+                ]"
+              >
+                <p class="font-bold flex items-center gap-1.5">
+                  <ExclamationTriangleIcon class="w-4 h-4 flex-shrink-0" />
+                  <span>
+                    {{
+                      hasBlockingPinDuplicate
+                        ? 'Blocking Duplicate PIN Conflict Detected'
+                        : 'Potential Duplicate Identifier Match Found'
+                    }}
+                  </span>
+                </p>
+                <ul class="list-disc list-inside space-y-0.5">
+                  <li v-for="(m, idx) in pinDuplicateMatches" :key="idx">
+                    {{ m.message }} (Owner: {{ m.taxpayerName }}, Brgy. {{ m.barangay }})
+                  </li>
+                </ul>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="space-y-1">
+                  <label class="block text-sm">
+                    <span class="lbl">
+                      PIN (Property Identification Number) <span v-if="!isPinLocked" class="text-red-600">*</span>
+                    </span>
+                    <input
+                      v-model="form.pin"
+                      :disabled="isPinLocked"
+                      placeholder="Auto-generated from Barangay (e.g. 026-20-0001-001-01)"
+                      class="field font-mono"
+                      :class="
+                        !isPinLocked && form.pin.trim() && !pinFormatValid
+                          ? 'border-red-400 focus:ring-red-500'
+                          : ''
+                      "
+                    />
+                  </label>
+                  <p v-if="!isPinLocked && form.pin.trim() && !pinFormatValid" class="text-xs text-red-600">
+                    PIN must match numeric BLGF format (e.g. 026-20-0001-001-01).
+                  </p>
+                  <p v-else class="text-xs text-gray-500">
+                    BLGF numeric format: 026-20-BBBB-SSS-PP (Camarines Sur: 026, Magarao: 20).
+                  </p>
+                  <div class="flex items-center justify-between gap-2 text-[11px] flex-wrap pt-0.5">
+                    <span v-if="suggestingPin" class="text-primary-700 font-medium">
+                      Generating next BLGF PIN...
+                    </span>
+                    <span
+                      v-else-if="barangay && form.pin.trim() && form.pin.trim() === lastAutoAssignedPin"
+                      class="text-emerald-700 font-medium"
+                    >
+                      Auto-assigned next available BLGF PIN
+                    </span>
+                    <span v-else-if="barangay && !isPinLocked" class="text-gray-500">
+                      Editable if parcel has an existing Tax Map PIN
+                      <button
+                        type="button"
+                        class="ml-1.5 font-semibold text-primary-700 hover:underline"
+                        @click="autoSuggestPin(true)"
+                      >
+                        Auto-suggest PIN
+                      </button>
+                    </span>
+                    <span v-else-if="!barangay && !isPinLocked" class="text-gray-400">
+                      {{ embeddedInWizard ? 'Select a Barangay on Step 2 to auto-assign PIN' : 'Barangay required to auto-assign PIN' }}
+                    </span>
+                    <span v-else class="text-gray-500">
+                      Confirmed property identifier
+                    </span>
+                    <span v-if="barangay" class="text-emerald-700 font-medium">
+                      Brgy. {{ barangay }}
+                    </span>
+                  </div>
+                </div>
+
+                <div class="space-y-1">
+                  <label class="block text-sm">
+                    <span class="lbl">ARP / Previous TD Number</span>
+                    <input
+                      v-model="form.arp_number"
+                      :disabled="!canEdit"
+                      placeholder="Optional (if previously declared)"
+                      class="field"
+                    />
+                  </label>
+                  <p class="text-xs text-gray-500">
+                    Enter only if replacing or referencing a prior Tax Declaration.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Effectivity -->
+            <div class="pt-4 border-t border-gray-100 grid grid-cols-1 md:grid-cols-2 gap-4">
               <label class="text-sm">
-                <span class="block font-medium text-gray-700 mb-1">Effective Year</span>
+                <span class="lbl">Effective Year</span>
                 <input v-model.number="form.effective_year" type="number" :disabled="!canEdit" class="field" />
               </label>
               <label class="text-sm">
-                <span class="block font-medium text-gray-700 mb-1">Effective Quarter</span>
+                <span class="lbl">Effective Quarter</span>
                 <select v-model.number="form.effective_quarter" :disabled="!canEdit" class="field">
                   <option v-for="q in 4" :key="q" :value="q">Q{{ q }}</option>
                 </select>
@@ -262,30 +369,7 @@
                   >
                     Remove Item
                   </button>
-                  <button
-                    v-else-if="embeddedInWizard && canEdit && item.item_type === 'Land'"
-                    type="button"
-                    class="text-xs font-semibold text-primary-700 hover:underline"
-                    @click="emit('editStep', 2)"
-                  >
-                    Edit Land in Step 3
-                  </button>
                 </div>
-              </div>
-
-              <!-- Synced Land Summary Strip (Wizard Mode: Land legal specs come from Step 3) -->
-              <div
-                v-if="embeddedInWizard && item.item_type === 'Land'"
-                class="mb-4 rounded-lg border border-blue-100 bg-blue-50/50 px-3.5 py-2.5 flex flex-wrap items-center gap-x-6 gap-y-1.5 text-xs text-gray-700"
-              >
-                <span>
-                  <span class="text-gray-500">Classification:</span>
-                  <strong class="ml-1 text-gray-900">{{ item.classification || '—' }}</strong>
-                </span>
-                <span>
-                  <span class="text-gray-500">Declared Area:</span>
-                  <strong class="ml-1 text-gray-900">{{ Number(item.area_sqm || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 }) }} sq.m</strong>
-                </span>
               </div>
 
               <!-- Item Fields -->
@@ -499,15 +583,125 @@
 
                 <!-- Standard Land Inputs -->
                 <template v-else-if="item.item_type === 'Land'">
-                  <label v-if="!embeddedInWizard" class="text-sm">
-                    <span class="lbl">Classification</span>
-                    <select v-model="item.classification" :disabled="!canEdit" class="field" @change="lookupSmv(item)">
-                      <option v-if="!landClassifications.includes(item.classification)" :value="item.classification">
-                        {{ item.classification }} (existing)
-                      </option>
-                      <option v-for="c in landClassifications" :key="c">{{ c }}</option>
-                    </select>
-                  </label>
+                  <!-- Property Classification & Area -->
+                  <div class="col-span-full space-y-4 pb-4 border-b border-gray-100">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <div class="flex items-center gap-2">
+                        <BuildingOffice2Icon class="w-4 h-4 text-primary-700 flex-shrink-0" />
+                        <h4 class="text-xs font-bold uppercase tracking-wider text-primary-800">
+                          Property Classification &amp; Area
+                        </h4>
+                      </div>
+                      <span
+                        v-if="canEdit"
+                        class="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-900"
+                      >
+                        Required before submission
+                      </span>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <label class="text-sm">
+                        <span class="lbl">
+                          Declared Classification <span v-if="canEdit" class="text-red-600">*</span>
+                        </span>
+                        <select
+                          v-model="item.classification"
+                          :disabled="!canEdit"
+                          class="field"
+                          @change="onLandClassificationChange(item)"
+                        >
+                          <option
+                            v-if="item.classification && !landClassifications.includes(item.classification)"
+                            :value="item.classification"
+                          >
+                            {{ item.classification }} (existing)
+                          </option>
+                          <option v-for="c in landClassifications" :key="c">{{ c }}</option>
+                        </select>
+                      </label>
+                      <label class="text-sm">
+                        <span class="lbl">Declared Actual Use</span>
+                        <select
+                          v-model="item.actual_use"
+                          :disabled="!canEdit"
+                          class="field"
+                          @change="onActualUseChange(item)"
+                        >
+                          <option
+                            v-if="item.actual_use && !actualUseOptions.includes(item.actual_use)"
+                            :value="item.actual_use"
+                          >
+                            {{ item.actual_use }} (existing)
+                          </option>
+                          <option v-for="use in actualUseOptions" :key="use">{{ use }}</option>
+                        </select>
+                        <p class="mt-1 text-xs text-gray-500">
+                          Determines the Assessment Level (%) under RA 7160.
+                        </p>
+                      </label>
+                    </div>
+
+                    <div
+                      v-if="item.actual_use === 'Special - Government / Religious (Exempt)' && !taxExempt && form.is_taxable"
+                      class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900"
+                    >
+                      <strong>Advisory:</strong> You selected an Exempt actual use category. If formally claiming exemption under RA 7160 Sec. 234,
+                      <template v-if="embeddedInWizard">
+                        enable the <em>Tax Exemption Claim</em> on Step 2 and verify Taxability above.
+                      </template>
+                      <template v-else>
+                        verify supporting exemption documentation and update Taxability above.
+                      </template>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <label class="text-sm">
+                        <span class="lbl">
+                          Total Area <span v-if="canEdit" class="text-red-600">*</span>
+                        </span>
+                        <input
+                          :value="landAreaInputs[i] ?? ''"
+                          type="number"
+                          :step="landAreaUnit(item) === 'hectares' ? '0.0001' : '0.01'"
+                          :min="landAreaUnit(item) === 'hectares' ? '0.0001' : '0.01'"
+                          :placeholder="landAreaUnit(item) === 'hectares' ? 'e.g. 1.7500' : 'e.g. 250.50'"
+                          :disabled="!canEdit"
+                          class="field"
+                          :class="
+                            canEdit && landAreaInputs[i] !== '' && Number(landAreaInputs[i]) <= 0
+                              ? 'border-red-400 focus:ring-red-500'
+                              : ''
+                          "
+                          @input="onLandAreaInput(item, i, ($event.target as HTMLInputElement).value)"
+                        />
+                        <p
+                          v-if="canEdit && landAreaInputs[i] !== '' && Number(landAreaInputs[i]) <= 0"
+                          class="mt-1 text-xs text-red-600"
+                        >
+                          Total Area must be a positive number.
+                        </p>
+                        <p v-else class="mt-1 text-xs text-gray-500">
+                          {{ landAreaHint(item) }}
+                        </p>
+                      </label>
+                      <label class="text-sm">
+                        <span class="lbl">
+                          Area Unit <span v-if="canEdit" class="text-red-600">*</span>
+                        </span>
+                        <select
+                          :value="landAreaUnit(item)"
+                          :disabled="!canEdit"
+                          class="field"
+                          @change="onLandAreaUnitChange(item, i, ($event.target as HTMLSelectElement).value as 'sq.m' | 'hectares')"
+                        >
+                          <option value="sq.m">sq.m</option>
+                          <option value="hectares">hectares</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
                   <label class="text-sm">
                     <span class="lbl">Sub-classification</span>
                     <select
@@ -525,19 +719,6 @@
                       </option>
                       <option v-for="option in landSubClassifications" :key="option">{{ option }}</option>
                     </select>
-                  </label>
-                  <label class="text-sm">
-                    <span class="lbl">Actual Use</span>
-                    <select v-model="item.actual_use" :disabled="!canEdit" class="field" @change="onActualUseChange(item)">
-                      <option v-if="!actualUseOptions.includes(item.actual_use)" :value="item.actual_use">
-                        {{ item.actual_use }} (existing)
-                      </option>
-                      <option v-for="use in actualUseOptions" :key="use">{{ use }}</option>
-                    </select>
-                  </label>
-                  <label v-if="!embeddedInWizard" class="text-sm">
-                    <span class="lbl">Area (sq.m)</span>
-                    <input v-model.number="item.area_sqm" type="number" min="0" step="0.01" :disabled="!canEdit" class="field" />
                   </label>
                 </template>
 
@@ -882,7 +1063,7 @@
             :current-market-value="totals.mv"
             :current-assessed-value="totals.av"
             :role="role"
-            @updated="load"
+            @updated="load(true)"
           />
         </div>
 
@@ -1225,6 +1406,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
+  BuildingOffice2Icon,
+  ExclamationTriangleIcon,
+  IdentificationIcon,
+} from '@heroicons/vue/24/outline'
+import {
   actualUseOptions,
   buildingStructuralTypes,
   landClassifications,
@@ -1232,6 +1418,7 @@ import {
   plantBearingStatuses,
   plantSpeciesOptions,
 } from '@/constants/assessment'
+import { isValidPinFormat } from '@/constants/documents'
 import {
   approveAssessmentApi,
   authorizeAssessmentApi,
@@ -1260,8 +1447,14 @@ import {
   type ValuationSummary,
 } from '@/services/assessmentsApi'
 import { parseApiError } from '@/services/apiError'
-import { fetchApplication } from '@/services/applicationsApi'
-import type { BuildingDeclaration, PlantTreeDeclaration, PropertyApplication, PropertyDocument } from '@/stores/property'
+import { fetchApplication, suggestPinApi } from '@/services/applicationsApi'
+import type {
+  BuildingDeclaration,
+  DuplicateCheckResult,
+  PlantTreeDeclaration,
+  PropertyApplication,
+  PropertyDocument,
+} from '@/stores/property'
 import LandPhotosGallery from '@/components/assessment/LandPhotosGallery.vue'
 import ReassessmentModal from '@/components/assessment/ReassessmentModal.vue'
 import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
@@ -1277,6 +1470,8 @@ interface Props {
   defaultClassification?: string
   defaultActualUse?: string
   defaultArea?: number
+  defaultAreaUnit?: string
+  defaultDeclaredArea?: number
   defaultBuildingType?: string
   defaultBuildingClassification?: string
   defaultBuildingActualUse?: string
@@ -1291,6 +1486,8 @@ interface Props {
   declaredMarketValue?: number | null
   hasSourceConflict?: boolean
   sourceConflictNotes?: string | null
+  duplicateCheck?: DuplicateCheckResult | null
+  initialAssessment?: Assessment | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -1302,6 +1499,8 @@ const props = withDefaults(defineProps<Props>(), {
   defaultClassification: 'Residential',
   defaultActualUse: '',
   defaultArea: 0,
+  defaultAreaUnit: 'sq.m',
+  defaultDeclaredArea: 0,
   defaultBuildingType: '',
   defaultBuildingClassification: '',
   defaultBuildingActualUse: '',
@@ -1316,6 +1515,8 @@ const props = withDefaults(defineProps<Props>(), {
   declaredMarketValue: null,
   hasSourceConflict: false,
   sourceConflictNotes: null,
+  duplicateCheck: null,
+  initialAssessment: null,
 })
 
 const emit = defineEmits<{
@@ -1323,6 +1524,18 @@ const emit = defineEmits<{
   (e: 'editStep', step: number): void
   (e: 'openDocument', docType: string): void
   (e: 'itemsChanged', payload: { buildings: BuildingDeclaration[]; plantsTrees: PlantTreeDeclaration[] }): void
+  (
+    e: 'propertySync',
+    payload: {
+      pin: string
+      arpNumber: string
+      landClassification: string
+      actualUse: string
+      totalArea: string
+      areaUnit: 'sq.m' | 'hectares'
+      lastAutoAssignedPin: string | null
+    },
+  ): void
 }>()
 
 const plantSpeciesList = plantSpeciesOptions
@@ -1340,7 +1553,8 @@ const plantAgeBrackets = [
   '100 years+',
 ]
 
-const loading = ref(true)
+const loading = ref(!props.initialAssessment)
+const hydrating = ref(false)
 const busy = ref(false)
 const error = ref('')
 const assessment = ref<Assessment | null>(null)
@@ -1443,6 +1657,164 @@ const canEdit = computed(
     props.role === 'clerk' &&
     (!assessment.value || ['Draft', 'Returned'].includes(assessment.value.status)),
 )
+const isPinLocked = computed(
+  () =>
+    !canEdit.value ||
+    assessment.value?.application_status === 'Active' ||
+    registrationRecord.value?.status === 'Active' ||
+    !!registrationRecord.value?.propertyId ||
+    !!assessment.value?.registration_context?.property_id,
+)
+const pinFormatValid = computed(() => isValidPinFormat(form.pin))
+const suggestingPin = ref(false)
+const lastAutoAssignedPin = ref<string | null>(null)
+let pinRequestSeq = 0
+
+const pinDuplicateMatches = computed(() =>
+  (props.duplicateCheck?.matches ?? []).filter((m) => m.field === 'pin' || m.field === 'arpNumber'),
+)
+const hasBlockingPinDuplicate = computed(() =>
+  pinDuplicateMatches.value.some((m) => m.severity === 'blocking'),
+)
+
+const landAreaInputs = reactive<Record<number, string>>({})
+
+const landAreaUnit = (item: AssessmentItemInput): 'sq.m' | 'hectares' =>
+  item.details?.area_unit === 'hectares' ? 'hectares' : 'sq.m'
+
+const syncLandAreaInputs = () => {
+  for (const key of Object.keys(landAreaInputs)) {
+    delete landAreaInputs[Number(key)]
+  }
+  const fallbackUnit: 'sq.m' | 'hectares' =
+    (registrationRecord.value?.property?.areaUnit ?? props.defaultAreaUnit) === 'hectares'
+      ? 'hectares'
+      : 'sq.m'
+  const fallbackDeclared = Number(
+    registrationRecord.value?.property?.totalArea ?? props.defaultDeclaredArea ?? 0,
+  )
+
+  form.items.forEach((item, idx) => {
+    if (item.item_type !== 'Land') return
+    const explicitUnit = item.details?.area_unit
+    const unit: 'sq.m' | 'hectares' =
+      explicitUnit === 'hectares' || explicitUnit === 'sq.m'
+        ? explicitUnit
+        : idx === 0
+          ? fallbackUnit
+          : 'sq.m'
+    const areaSqm = Number(item.area_sqm) || 0
+    let displayNum = 0
+    if (unit === 'hectares') {
+      const savedDeclared = Number(item.details?.declared_area ?? 0)
+      if (savedDeclared > 0 && Math.abs(savedDeclared * 10000 - areaSqm) <= 0.05) {
+        displayNum = savedDeclared
+      } else if (idx === 0 && fallbackDeclared > 0 && Math.abs(fallbackDeclared * 10000 - areaSqm) <= 0.05) {
+        displayNum = fallbackDeclared
+      } else if (areaSqm > 0) {
+        displayNum = Number((areaSqm / 10000).toFixed(4))
+      }
+    } else {
+      displayNum = areaSqm
+    }
+
+    landAreaInputs[idx] = displayNum > 0 ? String(displayNum) : ''
+    item.details = {
+      ...(item.details ?? {}),
+      area_unit: unit,
+      declared_area: displayNum,
+    }
+  })
+}
+
+const landAreaHint = (item: AssessmentItemInput) => {
+  if (landAreaUnit(item) !== 'hectares') return 'Enter land area in square meters (sq.m).'
+  const sqm = Number(item.area_sqm) || 0
+  return sqm > 0
+    ? `Equivalent: ${sqm.toLocaleString('en-PH', { maximumFractionDigits: 2 })} sq.m`
+    : 'Enter up to 4 decimals (0.0001 ha = 1 sq.m). Automatically converted to sq.m for SMV.'
+}
+
+const onLandAreaInput = (item: AssessmentItemInput, index: number, raw: string) => {
+  landAreaInputs[index] = raw
+  const unit = landAreaUnit(item)
+  const trimmed = raw.trim()
+  const numeric = trimmed === '' ? 0 : Number(trimmed)
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    item.area_sqm = 0
+    item.details = {
+      ...(item.details ?? {}),
+      area_unit: unit,
+      declared_area: 0,
+    }
+    return
+  }
+  item.area_sqm =
+    unit === 'hectares' ? Number((numeric * 10000).toFixed(2)) : Number(numeric.toFixed(2))
+  item.details = {
+    ...(item.details ?? {}),
+    area_unit: unit,
+    declared_area: numeric,
+  }
+}
+
+const onLandAreaUnitChange = (
+  item: AssessmentItemInput,
+  index: number,
+  nextUnit: 'sq.m' | 'hectares',
+) => {
+  const prevUnit = landAreaUnit(item)
+  if (prevUnit === nextUnit) return
+  const raw = Number(landAreaInputs[index] ?? 0)
+  if (Number.isFinite(raw) && raw > 0) {
+    if (prevUnit === 'sq.m' && nextUnit === 'hectares') {
+      const converted = Number((raw / 10000).toFixed(4))
+      landAreaInputs[index] = converted > 0 ? String(converted) : ''
+      item.area_sqm = Number((converted * 10000).toFixed(2))
+      item.details = { ...(item.details ?? {}), area_unit: 'hectares', declared_area: converted }
+    } else {
+      const converted = Number((raw * 10000).toFixed(2))
+      landAreaInputs[index] = converted > 0 ? String(converted) : ''
+      item.area_sqm = converted
+      item.details = { ...(item.details ?? {}), area_unit: 'sq.m', declared_area: converted }
+    }
+  } else {
+    item.details = { ...(item.details ?? {}), area_unit: nextUnit, declared_area: 0 }
+  }
+}
+
+const onLandClassificationChange = (item: AssessmentItemInput) => {
+  if (!item.actual_use && actualUseOptions.includes(item.classification)) {
+    item.actual_use = item.classification
+  }
+  void lookupSmv(item)
+}
+
+const autoSuggestPin = async (force = false) => {
+  const trimmedBarangay = (props.barangay || '').trim()
+  if (!trimmedBarangay || isPinLocked.value) return
+  const currentPin = form.pin.trim()
+  const pinIsAutoOrEmpty = !currentPin || currentPin === lastAutoAssignedPin.value
+  if (!force && !pinIsAutoOrEmpty) return
+
+  const reqId = ++pinRequestSeq
+  suggestingPin.value = true
+  try {
+    const suggestion = await suggestPinApi(trimmedBarangay)
+    if (reqId !== pinRequestSeq) return
+    const latestPin = form.pin.trim()
+    if (!force && latestPin && latestPin !== lastAutoAssignedPin.value) return
+    form.pin = suggestion.pin
+    lastAutoAssignedPin.value = suggestion.pin
+    emitPropertySync()
+  } catch {
+    // Non-fatal: clerk can still enter the Tax Map PIN manually
+  } finally {
+    if (reqId === pinRequestSeq) {
+      suggestingPin.value = false
+    }
+  }
+}
 const canPriceCustomPlants = computed(
   () => props.role === 'assessor' && assessment.value?.status === 'UnderReview',
 )
@@ -1551,7 +1923,7 @@ const applyPriceValue = async () => {
     try {
       await saveLandPriceModifiersApi(props.applicationId, [{ id: itemId, price_modifiers: modifiers }])
       emit('changed')
-      await load()
+      await load(true)
       showPriceValueModal.value = false
     } catch (e) {
       priceValueError.value = parseApiError(e).message
@@ -1682,6 +2054,12 @@ const blankItem = (type: ItemType): AssessmentItemInput => {
     }
   }
 
+  const unit: 'sq.m' | 'hectares' = props.defaultAreaUnit === 'hectares' ? 'hectares' : 'sq.m'
+  const declaredArea =
+    unit === 'hectares'
+      ? Number(props.defaultDeclaredArea || Number(((props.defaultArea || 0) / 10000).toFixed(4)))
+      : Number(props.defaultArea || 0)
+
   return {
     item_type: type,
     classification: props.defaultClassification,
@@ -1689,7 +2067,7 @@ const blankItem = (type: ItemType): AssessmentItemInput => {
     area_sqm: type === 'Land' ? props.defaultArea : 0,
     unit_value: 0,
     adjustment_factor_pct: 0,
-    details: {},
+    details: type === 'Land' ? { area_unit: unit, declared_area: declaredArea } : {},
   }
 }
 
@@ -1730,14 +2108,33 @@ const extractDeclarationsFromItems = () => {
 }
 
 const emitLiveItems = () => {
-  if (loading.value || !props.embeddedInWizard || !canEdit.value) return
+  if (loading.value || hydrating.value || !props.embeddedInWizard || !canEdit.value) return
   emit('itemsChanged', extractDeclarationsFromItems())
+}
+
+const emitPropertySync = () => {
+  if (loading.value || hydrating.value || !props.embeddedInWizard || !canEdit.value) return
+  const primaryLandIdx = form.items.findIndex((it) => it.item_type === 'Land')
+  const primaryLand = primaryLandIdx >= 0 ? form.items[primaryLandIdx] : null
+  const unit = primaryLand ? landAreaUnit(primaryLand) : 'sq.m'
+  const rawAreaStr = primaryLandIdx >= 0 ? (landAreaInputs[primaryLandIdx] ?? '') : ''
+  emit('propertySync', {
+    pin: form.pin,
+    arpNumber: form.arp_number,
+    landClassification: primaryLand?.classification ?? '',
+    actualUse: primaryLand?.actual_use ?? '',
+    totalArea: rawAreaStr,
+    areaUnit: unit,
+    lastAutoAssignedPin: lastAutoAssignedPin.value,
+  })
 }
 
 const addItem = async (type: ItemType) => {
   const item = blankItem(type)
   form.items.push(item)
+  if (type === 'Land') syncLandAreaInputs()
   emitLiveItems()
+  emitPropertySync()
   if (type === 'Plants/Trees') {
     await autoPricePlant(item)
   } else {
@@ -1747,7 +2144,9 @@ const addItem = async (type: ItemType) => {
 
 const removeItem = (i: number) => {
   form.items.splice(i, 1)
+  syncLandAreaInputs()
   emitLiveItems()
+  emitPropertySync()
 }
 
 const setDepreciation = (item: AssessmentItemInput, value: string) => {
@@ -2065,77 +2464,99 @@ const onActualUseChange = (item: AssessmentItemInput) => {
 }
 
 const applyAssessment = (a: Assessment | null) => {
-  assessment.value = a
-  if (a) {
-    form.pin = a.pin ?? ''
-    form.arp_number = a.arp_number ?? ''
-    form.is_taxable = a.taxability_status === 'Taxable'
-    form.exemption_reason = a.exemption_reason ?? ''
-    form.effective_year = a.effective_year
-    form.effective_quarter = a.effective_quarter
-    form.remarks = ''
-    form.items = a.items.map((i) => ({
-      id: i.id,
-      item_type: i.item_type,
-      classification: i.classification,
-      actual_use: i.actual_use,
-      area_sqm: Number(i.area_sqm),
-      unit_value: Number(i.unit_value),
-      adjustment_factor_pct: Number(i.adjustment_factor_pct),
-      assessment_level_pct: Number(i.assessment_level_pct),
-      details: {
-        ...(i.details ?? {}),
-        ...(i.item_type === 'Building' && i.details?.structural_type
-          ? { structural_type: normalizeBuildingType(i.details.structural_type) }
-          : {}),
-      },
-    }))
-    valuationSummary.value = a.valuation_summary ?? null
-    taxSummary.value = a.tax_summary ?? null
-  } else {
-    form.pin = props.defaultPin
-    form.arp_number = props.defaultArp
-    // Per BLGF / RA 7160, default Taxable; Assessor explicitly unchecks only after verifying exemption basis
-    form.is_taxable = true
-    form.exemption_reason = props.exemptionNotes ?? ''
-    const initialItems: AssessmentItemInput[] = [blankItem('Land')]
-    if ((props.defaultBuildings ?? []).length > 0) {
-      for (const bldg of props.defaultBuildings ?? []) {
-        initialItems.push(buildingItemFromDeclaration(bldg))
-      }
-    } else if ((props.defaultBuildingArea ?? 0) > 0 || (props.defaultBuildingType ?? '').trim() !== '') {
-      initialItems.push(blankItem('Building'))
-    }
-    const plantItemsToPrice: AssessmentItemInput[] = []
-    for (const plant of props.defaultPlantsTrees ?? []) {
-      const qty = Math.max(1, Number(plant.quantity) || 1)
-      const bracket = plant.ageBracket || '10-20 years'
-      const plantItem: AssessmentItemInput = {
-        item_type: 'Plants/Trees',
-        classification: 'Agricultural',
-        actual_use: 'Agricultural',
-        area_sqm: qty,
-        unit_value: 0,
-        adjustment_factor_pct: 0,
-        assessment_level_pct: 40,
+  hydrating.value = true
+  try {
+    assessment.value = a
+    if (a) {
+      form.pin = a.pin ?? ''
+      form.arp_number = a.arp_number ?? ''
+      form.is_taxable = a.taxability_status === 'Taxable'
+      form.exemption_reason = a.exemption_reason ?? ''
+      form.effective_year = a.effective_year
+      form.effective_quarter = a.effective_quarter
+      form.remarks = ''
+      form.items = a.items.map((i) => ({
+        id: i.id,
+        item_type: i.item_type,
+        classification: i.classification,
+        actual_use: i.actual_use,
+        area_sqm: Number(i.area_sqm),
+        unit_value: Number(i.unit_value),
+        adjustment_factor_pct: Number(i.adjustment_factor_pct),
+        assessment_level_pct: Number(i.assessment_level_pct),
         details: {
-          plant_kind: plant.plantKind || 'Coconut',
-          custom_plant_kind: plant.plantKind === 'Other' ? (plant.customPlantKind || '') : undefined,
-          age_years: ageForBracket(bracket),
-          age_bracket: bracket,
-          bearing_status: plant.bearingStatus || 'Bearing',
-          quantity_trees: qty,
+          ...(i.details ?? {}),
+          ...(i.item_type === 'Building' && i.details?.structural_type
+            ? { structural_type: normalizeBuildingType(i.details.structural_type) }
+            : {}),
         },
+      }))
+      calc.value = a.items.map((i) => ({
+        ...i,
+        area_sqm: Number(i.area_sqm),
+        unit_value: Number(i.unit_value),
+        adjustment_factor_pct: Number(i.adjustment_factor_pct),
+        base_market_value: Number(i.base_market_value ?? 0),
+        market_value: Number(i.market_value ?? 0),
+        assessment_level_pct: Number(i.assessment_level_pct ?? 0),
+        assessed_value: Number(i.assessed_value ?? 0),
+      }))
+      totals.mv = Number(a.total_market_value ?? 0)
+      totals.av = Number(a.total_assessed_value ?? 0)
+      valuationSummary.value = a.valuation_summary ?? null
+      taxSummary.value = a.tax_summary ?? null
+    } else {
+      form.pin = props.defaultPin
+      form.arp_number = props.defaultArp
+      // Per BLGF / RA 7160, default Taxable; Assessor explicitly unchecks only after verifying exemption basis
+      form.is_taxable = true
+      form.exemption_reason = props.exemptionNotes ?? ''
+      const initialItems: AssessmentItemInput[] = [blankItem('Land')]
+      if ((props.defaultBuildings ?? []).length > 0) {
+        for (const bldg of props.defaultBuildings ?? []) {
+          initialItems.push(buildingItemFromDeclaration(bldg))
+        }
+      } else if ((props.defaultBuildingArea ?? 0) > 0 || (props.defaultBuildingType ?? '').trim() !== '') {
+        initialItems.push(blankItem('Building'))
       }
-      initialItems.push(plantItem)
-      plantItemsToPrice.push(plantItem)
+      const plantItemsToPrice: AssessmentItemInput[] = []
+      for (const plant of props.defaultPlantsTrees ?? []) {
+        const qty = Math.max(1, Number(plant.quantity) || 1)
+        const bracket = plant.ageBracket || '10-20 years'
+        const plantItem: AssessmentItemInput = {
+          item_type: 'Plants/Trees',
+          classification: 'Agricultural',
+          actual_use: 'Agricultural',
+          area_sqm: qty,
+          unit_value: 0,
+          adjustment_factor_pct: 0,
+          assessment_level_pct: 40,
+          details: {
+            plant_kind: plant.plantKind || 'Coconut',
+            custom_plant_kind: plant.plantKind === 'Other' ? (plant.customPlantKind || '') : undefined,
+            age_years: ageForBracket(bracket),
+            age_bracket: bracket,
+            bearing_status: plant.bearingStatus || 'Bearing',
+            quantity_trees: qty,
+          },
+        }
+        initialItems.push(plantItem)
+        plantItemsToPrice.push(plantItem)
+      }
+      form.items = initialItems
+      lookupSmv(form.items[0])
+      for (const plantItem of plantItemsToPrice) {
+        void autoPricePlant(plantItem)
+      }
     }
-    form.items = initialItems
-    lookupSmv(form.items[0])
-    for (const plantItem of plantItemsToPrice) {
-      void autoPricePlant(plantItem)
-    }
+    syncLandAreaInputs()
+  } finally {
+    hydrating.value = false
   }
+}
+
+if (props.initialAssessment) {
+  applyAssessment(props.initialAssessment)
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -2163,13 +2584,22 @@ const recalc = async () => {
 }
 
 watch(
+  () => [form.pin, form.arp_number],
+  () => {
+    emitPropertySync()
+  },
+)
+
+watch(
   () => [
     form.items,
     form.is_taxable,
     form.effective_year,
   ],
   () => {
+    if (loading.value || hydrating.value) return
     emitLiveItems()
+    emitPropertySync()
     if (
       !canEdit.value &&
       !canPriceCustomPlants.value &&
@@ -2184,20 +2614,36 @@ watch(
   { deep: true },
 )
 
-const load = async () => {
-  loading.value = true
+const loadSchedulesInBackground = async () => {
   try {
-    const [schedule, modifierSchedule, currentAssessment, regApp] = await Promise.all([
+    const [schedule, modifierSchedule] = await Promise.all([
       fetchBuildingScheduleApi(),
       fetchModifierScheduleApi(),
-      fetchAssessmentApi(props.applicationId),
-      fetchApplication(props.applicationId).catch(() => null),
     ])
-    registrationRecord.value = regApp
     buildingSchedule.value = schedule
     groupModifierSchedule(modifierSchedule)
+  } catch {
+    // Non-fatal: schedules are fetched on demand for buildings and land modifiers
+  }
+}
+
+const load = async (silent = false) => {
+  if (!silent && !assessment.value) {
+    loading.value = true
+  }
+  try {
+    const needRegistrationRecord = !props.embeddedInWizard && !props.hideDecisionPanel
+    const [currentAssessment, regApp] = await Promise.all([
+      fetchAssessmentApi(props.applicationId),
+      needRegistrationRecord ? fetchApplication(props.applicationId).catch(() => null) : Promise.resolve(null),
+    ])
+    if (regApp) {
+      registrationRecord.value = regApp
+    }
     applyAssessment(currentAssessment)
-    await recalc()
+    if (!currentAssessment || !currentAssessment.valuation_summary) {
+      void recalc()
+    }
   } catch (e) {
     error.value = parseApiError(e).message
   } finally {
@@ -2205,10 +2651,30 @@ const load = async () => {
   }
   if (!error.value && form.items.length > 0) {
     emitLiveItems()
+    emitPropertySync()
+    if (!isPinLocked.value && props.barangay && !form.pin.trim()) {
+      void autoSuggestPin(false)
+    }
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void loadSchedulesInBackground()
+  if (props.initialAssessment) {
+    if (form.items.length > 0) {
+      emitLiveItems()
+      emitPropertySync()
+    }
+    if (!isPinLocked.value && props.barangay && !form.pin.trim()) {
+      void autoSuggestPin(false)
+    }
+    if (!props.initialAssessment.valuation_summary) {
+      void recalc()
+    }
+  } else {
+    void load(false)
+  }
+})
 
 const run = async (fn: () => Promise<unknown>) => {
   busy.value = true
@@ -2216,7 +2682,7 @@ const run = async (fn: () => Promise<unknown>) => {
   try {
     await fn()
     emit('changed')
-    await load()
+    await load(true)
   } catch (e) {
     error.value = parseApiError(e).message
   } finally {
@@ -2235,16 +2701,28 @@ const payload = () => ({
   items: form.items,
 })
 
-const save = () => run(() => saveAssessmentApi(props.applicationId, payload()))
+const validateBeforeSave = (): boolean => {
+  if (!isPinLocked.value && form.pin.trim() && !pinFormatValid.value) {
+    error.value = 'PIN must match numeric BLGF format (e.g. 026-20-0001-001-01).'
+    return false
+  }
+  return true
+}
+
+const save = () => {
+  if (!validateBeforeSave()) return
+  return run(() => saveAssessmentApi(props.applicationId, payload()))
+}
 
 const saveDraft = async (): Promise<boolean> => {
   if (!canEdit.value) return true
+  if (!validateBeforeSave()) return false
   busy.value = true
   error.value = ''
   try {
     await saveAssessmentApi(props.applicationId, payload())
     emit('changed')
-    await load()
+    await load(true)
     return true
   } catch (e) {
     error.value = parseApiError(e).message
@@ -2256,11 +2734,13 @@ const saveDraft = async (): Promise<boolean> => {
 
 defineExpose({ saveDraft })
 
-const saveAndSubmit = () =>
-  run(async () => {
+const saveAndSubmit = () => {
+  if (!validateBeforeSave()) return
+  return run(async () => {
     await saveAssessmentApi(props.applicationId, payload())
     await submitAssessmentApi(props.applicationId)
   })
+}
 
 const decide = (action: 'approve' | 'return') =>
   run(async () => {

@@ -9,6 +9,7 @@ use App\Models\Application;
 use App\Models\Assessment;
 use App\Models\Reassessment;
 use App\Models\SmvUnitValue;
+use App\Rules\ValidPinFormat;
 use App\Services\AppraisalCalculationService;
 use App\Services\AssessmentWorkflowService;
 use App\Services\StoragePathResolver;
@@ -424,8 +425,8 @@ class AssessmentController extends Controller
         $this->authorize('view', $application);
 
         $data = $request->validate([
-            'pin' => ['nullable', 'string'],
-            'arp_number' => ['nullable', 'string'],
+            'pin' => ['nullable', 'string', 'max:60', new ValidPinFormat()],
+            'arp_number' => ['nullable', 'string', 'max:60'],
             'is_taxable' => ['nullable', 'boolean'],
             'exemption_reason' => ['nullable', 'string'],
             'effective_year' => ['nullable', 'integer'],

@@ -439,10 +439,11 @@ let abortController: AbortController | null = null
 
 const SECTION_ORDER: Array<{ section: OcrFieldSection; title: string }> = [
   { section: 'owner', title: '1. Owner & Declarant' },
-  { section: 'location', title: '2. Location Information' },
-  { section: 'property', title: '3. Property & Legal Identification' },
-  { section: 'technical', title: '4. Adjoining Boundaries' },
-  { section: 'building', title: '4B. Building / Improvement Details' },
+  { section: 'property', title: '2A. Ownership & Legal Information' },
+  { section: 'location', title: '2B. Street / Sitio & Barangay' },
+  { section: 'technical', title: '3. Technical — Adjoining Boundaries' },
+  { section: 'appraisal', title: '4. Appraisal — Identifiers, Classification & Area' },
+  { section: 'building', title: '4B. Appraisal — Building / Improvement Details' },
 ]
 
 const groupedFields = computed(() =>

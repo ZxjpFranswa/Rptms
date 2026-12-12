@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Constants\DocumentTypes;
 use App\Enums\ApplicationStatus;
 use App\Enums\ExemptionClaimStatus;
 use App\Enums\UserRole;
@@ -64,7 +65,7 @@ class AssessmentWorkflowService
         }
 
         return DB::transaction(function () use ($application, $payload, $user, $existing) {
-            $application->loadMissing(['property', 'propertyDetail', 'location']);
+            $application->loadMissing(['property', 'propertyDetail', 'location', 'technicalData']);
 
             // Per BLGF / RA 7160, registered properties default to Taxable until formally determined Exempt by the Municipal Assessor.
             $isTaxable = (bool) Arr::get($payload, 'is_taxable', true);
@@ -120,10 +121,28 @@ class AssessmentWorkflowService
                 'barangay' => $barangay,
             ]);
 
-            // Always lock PIN to the official Property Master or Property Registration PIN so A&A never diverges from PM
-            $lockedPin = trim((string) ($application->property?->pin ?: ($application->propertyDetail?->pin ?: Arr::get($payload, 'pin', ''))));
-            $resolvedArp = trim((string) Arr::get($payload, 'arp_number', ''))
-                ?: trim((string) ($application->property?->arp_number ?: ($application->propertyDetail?->arp_number ?: '')));
+            // During clerk intake/appraisal, PIN & ARP are authored in Appraisal and mirrored back to Property Details.
+            // Once an official Property Master Record exists with a confirmed PIN, lock PIN to the Master Record.
+            $hasLockedMasterPin = $application->property && trim((string) $application->property->pin) !== '';
+            $isIntakeEditable = in_array($application->status, [
+                ApplicationStatus::Draft,
+                ApplicationStatus::PendingIntake,
+                ApplicationStatus::Returned,
+            ], true) && ! $hasLockedMasterPin;
+
+            if ($isIntakeEditable) {
+                $lockedPin = array_key_exists('pin', $payload)
+                    ? trim((string) ($payload['pin'] ?? ''))
+                    : trim((string) ($application->propertyDetail?->pin ?? ''));
+                $resolvedArp = array_key_exists('arp_number', $payload)
+                    ? trim((string) ($payload['arp_number'] ?? ''))
+                    : trim((string) ($application->propertyDetail?->arp_number ?? ''));
+            } else {
+                $lockedPin = trim((string) ($application->property?->pin ?: ($application->propertyDetail?->pin ?: Arr::get($payload, 'pin', ''))));
+                $resolvedArp = array_key_exists('arp_number', $payload)
+                    ? trim((string) ($payload['arp_number'] ?? ''))
+                    : trim((string) ($application->property?->arp_number ?: ($application->propertyDetail?->arp_number ?: '')));
+            }
 
             $prevStatus = $existing?->status;
 
@@ -159,7 +178,12 @@ class AssessmentWorkflowService
                 ApplicationStatus::PendingIntake,
                 ApplicationStatus::Returned,
             ], true)) {
-                $this->syncApplicationFromAssessmentItems($application, $computed['items']);
+                $this->syncApplicationFromAssessmentItems(
+                    $application,
+                    $computed['items'],
+                    $lockedPin,
+                    $resolvedArp,
+                );
             }
 
             $roleLabel = $user->role instanceof \BackedEnum ? $user->role->value : (string) $user->role;
@@ -244,7 +268,7 @@ class AssessmentWorkflowService
             $effectiveQuarter = (int) ($existing?->effective_quarter ?? 1);
 
             if ($existing && $forceSync && $existing->items->isNotEmpty()) {
-                // Re-syncing from Step 3 updates Land parcel specs (classification, area, PIN/ARP)
+                // Re-syncing from registration updates Land parcel specs (classification, area, unit, PIN/ARP)
                 // while preserving Building and Plants/Trees items edited directly in Appraisal.
                 $itemsData = [];
                 $syncedPrimaryLand = false;
@@ -263,6 +287,8 @@ class AssessmentWorkflowService
                         $classChanged = strcasecmp((string) $existingItem->classification, $classification) !== 0;
                         $entry['classification'] = $classification;
                         $entry['area_sqm'] = max(0.0, $areaSqm);
+                        $entry['details']['area_unit'] = $areaUnit;
+                        $entry['details']['declared_area'] = $rawArea;
                         if ($classChanged) {
                             $entry['unit_value'] = 0;
                             if (trim((string) ($detail?->actual_use ?? '')) !== '') {
@@ -284,7 +310,10 @@ class AssessmentWorkflowService
                         'unit_value' => 0,
                         'adjustment_factor_pct' => 0,
                         'assessment_level_pct' => 0,
-                        'details' => [],
+                        'details' => [
+                            'area_unit' => $areaUnit,
+                            'declared_area' => $rawArea,
+                        ],
                     ]);
                 }
             } else {
@@ -297,7 +326,10 @@ class AssessmentWorkflowService
                         'unit_value' => 0,
                         'adjustment_factor_pct' => 0,
                         'assessment_level_pct' => 0,
-                        'details' => [],
+                        'details' => [
+                            'area_unit' => $areaUnit,
+                            'declared_area' => $rawArea,
+                        ],
                     ],
                 ];
 
@@ -462,12 +494,17 @@ class AssessmentWorkflowService
     }
 
     /**
-     * Mirror Building and Plants/Trees items from a saved Draft Assessment back onto
-     * the application's property_kind, technicalData, and required document slots so
-     * Supporting Documents, detail views, and notices stay in lockstep with Appraisal.
+     * Mirror Property Identifiers (PIN/ARP), Land Classification & Area, and Building / Plants/Trees items
+     * from a saved Draft Assessment back onto the application's propertyDetail, property_type, technicalData,
+     * and required document slots so Supporting Documents, detail views, and notices stay in lockstep with Appraisal.
      */
-    private function syncApplicationFromAssessmentItems(Application $application, array $computedItems): void
-    {
+    private function syncApplicationFromAssessmentItems(
+        Application $application,
+        array $computedItems,
+        ?string $resolvedPin = null,
+        ?string $resolvedArp = null,
+    ): void {
+        $primaryLand = null;
         $buildings = [];
         $plantsTrees = [];
 
@@ -475,7 +512,9 @@ class AssessmentWorkflowService
             $type = (string) ($item['item_type'] ?? '');
             $details = is_array($item['details'] ?? null) ? $item['details'] : [];
 
-            if ($type === 'Building') {
+            if ($type === 'Land' && $primaryLand === null) {
+                $primaryLand = $item;
+            } elseif ($type === 'Building') {
                 $floors = isset($details['number_of_storeys']) ? (int) $details['number_of_storeys'] : null;
                 $area = isset($item['area_sqm']) ? round((float) $item['area_sqm'], 2) : null;
                 $yearBuilt = isset($details['year_built']) ? (int) $details['year_built'] : null;
@@ -511,26 +550,79 @@ class AssessmentWorkflowService
         }
 
         $propertyKind = count($buildings) > 0 ? 'Land with Improvements' : 'Land';
+        $detailUpdates = [
+            'property_kind' => $propertyKind,
+        ];
+
+        if ($resolvedPin !== null) {
+            $detailUpdates['pin'] = $resolvedPin !== '' ? $resolvedPin : null;
+        }
+        if ($resolvedArp !== null) {
+            $detailUpdates['arp_number'] = $resolvedArp !== '' ? $resolvedArp : null;
+        }
+
+        $landClassification = '';
+        if ($primaryLand !== null) {
+            $landDetails = is_array($primaryLand['details'] ?? null) ? $primaryLand['details'] : [];
+            $landClassification = trim((string) ($primaryLand['classification'] ?? ''));
+            $landActualUse = trim((string) ($primaryLand['actual_use'] ?? ''));
+            $landAreaSqm = max(0.0, round((float) ($primaryLand['area_sqm'] ?? 0), 2));
+            $areaUnit = (($landDetails['area_unit'] ?? 'sq.m') === 'hectares') ? 'hectares' : 'sq.m';
+
+            if ($areaUnit === 'hectares') {
+                $declaredArea = isset($landDetails['declared_area']) && is_numeric($landDetails['declared_area'])
+                    ? max(0.0, round((float) $landDetails['declared_area'], 4))
+                    : null;
+                $totalArea = ($declaredArea !== null && abs(round($declaredArea * 10000, 2) - $landAreaSqm) <= 0.05)
+                    ? $declaredArea
+                    : round($landAreaSqm / 10000, 4);
+            } else {
+                $totalArea = $landAreaSqm;
+            }
+
+            if ($landClassification !== '') {
+                $detailUpdates['land_classification'] = $landClassification;
+            }
+            $detailUpdates['actual_use'] = $landActualUse;
+            $detailUpdates['total_area'] = $totalArea;
+            $detailUpdates['area_unit'] = $areaUnit;
+        }
 
         if ($application->propertyDetail) {
-            if ($application->propertyDetail->property_kind !== $propertyKind) {
-                $application->propertyDetail->property_kind = $propertyKind;
+            $application->propertyDetail->fill($detailUpdates);
+            if ($application->propertyDetail->isDirty()) {
                 $application->propertyDetail->save();
             }
         } else {
-            $application->propertyDetail()->create([
-                'property_kind' => $propertyKind,
+            $application->propertyDetail()->create(array_merge([
                 'land_classification' => trim((string) ($application->property_type ?? '')),
                 'actual_use' => '',
                 'total_area' => 0,
                 'area_unit' => 'sq.m',
-            ]);
+            ], $detailUpdates));
         }
+
+        if (
+            $landClassification !== ''
+            && in_array($landClassification, DocumentTypes::PROPERTY_TYPES, true)
+            && $application->property_type !== $landClassification
+        ) {
+            $application->property_type = $landClassification;
+            $application->save();
+        }
+
+        $existingTech = $application->technicalData;
+        $pinStatus = ($existingTech && $existingTech->pin_status === 'Confirmed')
+            ? 'Confirmed'
+            : ($resolvedPin !== null
+                ? ($resolvedPin !== '' ? 'Proposed' : 'Pending')
+                : ($existingTech?->pin_status ?? 'Pending'));
 
         $primaryBuilding = $buildings[0] ?? null;
         $application->technicalData()->updateOrCreate(
             ['application_id' => $application->id],
             [
+                'pin_status' => $pinStatus,
                 'building_classification' => $primaryBuilding['classification'] ?? null,
                 'building_actual_use' => $primaryBuilding['actualUse'] ?? null,
                 'building_type' => $primaryBuilding['structuralType'] ?? null,

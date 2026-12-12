@@ -78,6 +78,15 @@ describe('parsePropertyDocumentOcr', () => {
     expect(values.southBoundary).toContain('Rizal Street')
     expect(values.eastBoundary).toContain('Lot 13')
     expect(values.westBoundary).toContain('Creek')
+
+    const sectionMap = Object.fromEntries(result.fields.map((f) => [f.key, f.section]))
+    expect(sectionMap.titleNumber).toBe('property')
+    expect(sectionMap.pin).toBe('appraisal')
+    expect(sectionMap.arpNumber).toBe('appraisal')
+    expect(sectionMap.landClassification).toBe('appraisal')
+    expect(sectionMap.actualUse).toBe('appraisal')
+    expect(sectionMap.totalArea).toBe('appraisal')
+    expect(sectionMap.areaUnit).toBe('appraisal')
   })
 
   it('extracts Survey Plan with hectares, corporate owner, and San Isidro barangay alias', () => {

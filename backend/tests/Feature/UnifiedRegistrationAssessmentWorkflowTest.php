@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\ApplicationStatus;
 use App\Enums\ExemptionClaimStatus;
 use App\Enums\UserRole;
+use App\Enums\UserStatus;
 use App\Models\Application;
 use App\Models\Assessment;
 use App\Models\Taxpayer;
@@ -66,8 +67,8 @@ class UnifiedRegistrationAssessmentWorkflowTest extends TestCase
         $this->taxpayerUser = User::factory()->create([
             'username' => 'unified_taxpayer',
             'role' => UserRole::Taxpayer,
+            'status' => UserStatus::Active,
             'taxpayer_id' => $this->taxpayer->id,
-            'taxpayer_verification_status' => 'Approved',
             'password' => Hash::make('demo'),
         ]);
     }
@@ -232,6 +233,9 @@ class UnifiedRegistrationAssessmentWorkflowTest extends TestCase
                 'southBoundary' => 'S',
                 'eastBoundary' => 'E',
                 'westBoundary' => 'W',
+                'mappingReference' => 'TMCR-0002-SEC-002',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
                 'plantsTrees' => [
                     [
                         'plantKind' => 'Other',
@@ -365,5 +369,113 @@ class UnifiedRegistrationAssessmentWorkflowTest extends TestCase
         $this->postJson('/api/reassessments/'.$selfReassess->json('id').'/approve', [
             'remarks' => 'Attempting self-approval',
         ])->assertStatus(422);
+    }
+
+    public function test_appraisal_encodes_property_identifiers_classification_and_area_and_syncs_to_application(): void
+    {
+        Sanctum::actingAs($this->clerk);
+
+        // 1. Create Draft without PIN, ARP, Classification, Actual Use, or Total Area (now authored in Appraisal)
+        $draftRes = $this->postJson('/api/applications', [
+            'asDraft' => true,
+            'priorRecordSearchConfirmed' => true,
+            'taxpayerId' => $this->taxpayer->id,
+            'propertyType' => 'Residential',
+            'property' => [
+                'pin' => null,
+                'arpNumber' => null,
+                'titleType' => 'TCT',
+                'titleNumber' => 'TCT-2026-5501',
+                'propertyKind' => 'Land',
+                'landClassification' => null,
+                'actualUse' => null,
+                'totalArea' => 0,
+                'areaUnit' => 'sq.m',
+            ],
+            'location' => [
+                'street' => 'Purok 2',
+                'barangay' => 'Carangcang',
+                'municipality' => 'Magarao',
+                'province' => 'Camarines Sur',
+                'zip' => '4403',
+            ],
+            'technical' => [
+                'northBoundary' => 'Lot 1',
+                'southBoundary' => 'Lot 2',
+                'eastBoundary' => 'Barangay Road',
+                'westBoundary' => 'Irrigation Canal',
+                'mappingReference' => 'TMCR-0003-001-05',
+                'ocularInspectionDate' => now()->toDateString(),
+                'boundariesVerified' => true,
+            ],
+        ])->assertCreated();
+
+        $appId = $draftRes->json('id');
+
+        // 2. Invalid BLGF PIN format is rejected when saving Appraisal
+        $this->postJson("/api/applications/{$appId}/assessment", [
+            'pin' => 'INVALID-PIN',
+            'is_taxable' => true,
+            'effective_year' => 2026,
+            'effective_quarter' => 1,
+            'items' => [[
+                'item_type' => 'Land',
+                'classification' => 'Agricultural',
+                'actual_use' => 'Agricultural',
+                'area_sqm' => 15000,
+                'unit_value' => 120,
+                'adjustment_factor_pct' => 0,
+                'details' => [
+                    'area_unit' => 'hectares',
+                    'declared_area' => 1.5,
+                ],
+            ]],
+        ])->assertStatus(422)->assertJsonValidationErrors(['pin']);
+
+        // 3. Valid Appraisal save encodes PIN, ARP, Classification, Actual Use, and Area (in hectares) and mirrors to Application
+        $this->postJson("/api/applications/{$appId}/assessment", [
+            'pin' => '026-20-0003-001-55',
+            'arp_number' => 'ARP-2026-0055',
+            'is_taxable' => true,
+            'effective_year' => 2026,
+            'effective_quarter' => 1,
+            'items' => [[
+                'item_type' => 'Land',
+                'classification' => 'Agricultural',
+                'actual_use' => 'Agricultural',
+                'area_sqm' => 15000,
+                'unit_value' => 120,
+                'adjustment_factor_pct' => 0,
+                'details' => [
+                    'area_unit' => 'hectares',
+                    'declared_area' => 1.5,
+                ],
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('pin', '026-20-0003-001-55')
+            ->assertJsonPath('arp_number', 'ARP-2026-0055');
+
+        $appRes = $this->getJson("/api/applications/{$appId}")->assertOk();
+        $appRes
+            ->assertJsonPath('propertyType', 'Agricultural')
+            ->assertJsonPath('property.pin', '026-20-0003-001-55')
+            ->assertJsonPath('property.arpNumber', 'ARP-2026-0055')
+            ->assertJsonPath('property.landClassification', 'Agricultural')
+            ->assertJsonPath('property.actualUse', 'Agricultural')
+            ->assertJsonPath('property.totalArea', '1.5000')
+            ->assertJsonPath('property.areaUnit', 'hectares')
+            ->assertJsonPath('technical.pinStatus', 'Proposed');
+
+        // 4. Upload required documents and submit the unified packet successfully
+        foreach ($appRes->json('requiredDocuments') as $docType) {
+            $this->post("/api/applications/{$appId}/documents", [
+                'type' => $docType,
+                'file' => UploadedFile::fake()->create('doc.pdf', 100, 'application/pdf'),
+            ])->assertCreated();
+        }
+
+        $this->postJson("/api/applications/{$appId}/submit")
+            ->assertOk()
+            ->assertJsonPath('status', ApplicationStatus::UnderReview->value);
     }
 }

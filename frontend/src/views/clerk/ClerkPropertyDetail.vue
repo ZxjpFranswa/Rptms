@@ -350,7 +350,7 @@
           v-if="isClerkEditableStatus"
           type="button"
           class="px-3.5 py-2 text-xs font-semibold text-primary-800 dark:text-primary-200 bg-primary-50 dark:bg-primary-900/30 border border-primary-200 dark:border-primary-800 hover:bg-primary-100 rounded-lg whitespace-nowrap transition"
-          @click="router.push({ name: 'NewRegistration', query: { edit: property.id, step: '4' } })"
+          @click="router.push({ name: 'NewRegistration', query: { edit: property.id, step: '3' } })"
         >
           Edit Appraisal in Wizard →
         </button>

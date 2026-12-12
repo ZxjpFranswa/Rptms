@@ -136,7 +136,7 @@
               </router-link>
               <router-link
                 v-if="role === 'clerk' && ['Draft', 'Pending_Intake', 'Returned'].includes(selected.application_status)"
-                :to="{ name: 'NewRegistration', query: { edit: selected.application_id, step: '4' } }"
+                :to="{ name: 'NewRegistration', query: { edit: selected.application_id, step: '3' } }"
                 class="px-3.5 py-2 text-xs font-semibold text-primary-800 bg-primary-50 border border-primary-200 hover:bg-primary-100 rounded-lg whitespace-nowrap transition"
                 @click="close"
               >
@@ -176,6 +176,8 @@
               :default-classification="selected.land_classification || selected.property_type || 'Residential'"
               :default-actual-use="selected.declared_actual_use || ''"
               :default-area="selected.total_area_sqm ?? toAreaSqm(selected.total_area, selected.area_unit)"
+              :default-area-unit="selected.area_unit || 'sq.m'"
+              :default-declared-area="selected.declared_area ?? 0"
               :default-building-type="selected.building_type || ''"
               :default-building-classification="selected.building_classification || ''"
               :default-building-actual-use="selected.building_actual_use || ''"

@@ -1182,7 +1182,7 @@ class ApplicationWorkflowService
         // 6. Appraisal & Valuation draft completeness (Option B unified clerk pipeline)
         $assessment = $application->assessment()->with('items')->first();
         if (! $assessment || $assessment->items->isEmpty()) {
-            $errors['assessment'] = ['Complete and save the Appraisal & Valuation draft (Step 5) before submitting the packet to the Municipal Assessor.'];
+            $errors['assessment'] = ['Complete and save the Appraisal & Valuation draft (Step 4) before submitting the packet to the Municipal Assessor.'];
         } else {
             try {
                 $this->assessments->validateReadyForSubmission($assessment);

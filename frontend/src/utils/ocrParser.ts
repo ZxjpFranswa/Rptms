@@ -14,7 +14,7 @@ import {
 
 export type OcrMode = 'clerk' | 'taxpayer'
 export type OcrConfidenceLevel = 'high' | 'medium' | 'low'
-export type OcrFieldSection = 'owner' | 'location' | 'property' | 'technical' | 'building'
+export type OcrFieldSection = 'owner' | 'location' | 'property' | 'technical' | 'appraisal' | 'building'
 
 export type OcrFieldKey =
   | 'ownerType'
@@ -559,14 +559,14 @@ export function parsePropertyDocumentOcr(
     ) ||
     normalizedText.match(/\b(\d{3}-\d{2}-\d{3,4}-\d{2,3}-\d{2,3})\b/)
   if (pinMatch && PIN_REGEX.test(pinMatch[1].trim())) {
-    addField('pin', 'PIN (Property Identification Number)', 'property', pinMatch[1].trim(), 'high', pinMatch[0])
+    addField('pin', 'PIN (Property Identification Number)', 'appraisal', pinMatch[1].trim(), 'high', pinMatch[0])
   }
 
   const arpMatch = normalizedText.match(
     /(?:ARP(?:\s*\/\s*TD)?|Previous\s+TD|Tax\s+Declaration)\s*(?:No\.?|Number|#)\s*[:-]?\s*([A-Z0-9][A-Z0-9-]{4,30})/i,
   )
   if (arpMatch) {
-    addField('arpNumber', 'ARP / Previous TD Number', 'property', arpMatch[1].trim(), 'medium', arpMatch[0])
+    addField('arpNumber', 'ARP / Previous TD Number', 'appraisal', arpMatch[1].trim(), 'medium', arpMatch[0])
   }
 
   // 4. Survey / Plan Number, Lot Number, Block Number
@@ -658,8 +658,8 @@ export function parsePropertyDocumentOcr(
         const unitRaw = (m[2] || '').toLowerCase()
         const unit: 'sq.m' | 'hectares' =
           p.unitOverride ?? (/^(?:ha|hectare)/.test(unitRaw) ? 'hectares' : 'sq.m')
-        addField('totalArea', 'Total Area', 'property', String(numeric), 'high', m[0])
-        addField('areaUnit', 'Area Unit', 'property', unit, 'high', m[0])
+        addField('totalArea', 'Total Area', 'appraisal', String(numeric), 'high', m[0])
+        addField('areaUnit', 'Area Unit', 'appraisal', unit, 'high', m[0])
         break
       }
     }
@@ -674,7 +674,7 @@ export function parsePropertyDocumentOcr(
       classMatch[1].toLowerCase().includes(c.toLowerCase()),
     )
     if (foundClass) {
-      addField('landClassification', 'Declared Classification', 'property', foundClass, 'high', classMatch[0])
+      addField('landClassification', 'Declared Classification', 'appraisal', foundClass, 'high', classMatch[0])
     }
   }
 
@@ -686,7 +686,7 @@ export function parsePropertyDocumentOcr(
       actualUseMatch[1].toLowerCase().includes(u.toLowerCase()),
     )
     if (foundUse) {
-      addField('actualUse', 'Declared Actual Use', 'property', foundUse, 'high', actualUseMatch[0])
+      addField('actualUse', 'Declared Actual Use', 'appraisal', foundUse, 'high', actualUseMatch[0])
     }
   }
 
