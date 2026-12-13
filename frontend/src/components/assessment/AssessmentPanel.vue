@@ -148,6 +148,12 @@
               Encode Property Identifiers (BLGF PIN &amp; ARP), Land Classification &amp; Area, SMV details, and any Buildings or Plants/Trees directly here. Saving updates the registration record and Step 5 document requirements automatically.
             </p>
           </div>
+          <div
+            v-else
+            class="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-700"
+          >
+            Registration details are read-only here. To correct property identifiers, land/building details, or declared plants and trees, update the Registration record. Appraisal values and assessor adjustments remain editable according to your role.
+          </div>
 
           <!-- Property Identifiers, Effectivity & RPVARA guidance -->
           <div class="bg-white rounded-xl border border-gray-200 p-5 space-y-5">
@@ -161,10 +167,16 @@
                   </h4>
                 </div>
                 <span
-                  v-if="!isPinLocked"
+                  v-if="canEditRegistrationData && !isPinLocked"
                   class="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-900"
                 >
                   Required before submission
+                </span>
+                <span
+                  v-else-if="!canEditRegistrationData"
+                  class="text-[11px] font-semibold px-2 py-0.5 rounded bg-gray-100 text-gray-600"
+                >
+                  Read-only in Appraisal
                 </span>
                 <span
                   v-else-if="role === 'clerk'"
@@ -209,21 +221,21 @@
                 <div class="space-y-1">
                   <label class="block text-sm">
                     <span class="lbl">
-                      PIN (Property Identification Number) <span v-if="!isPinLocked" class="text-red-600">*</span>
+                      PIN (Property Identification Number) <span v-if="canEditRegistrationData && !isPinLocked" class="text-red-600">*</span>
                     </span>
                     <input
                       v-model="form.pin"
-                      :disabled="isPinLocked"
+                      :readonly="!canEditRegistrationData || isPinLocked"
                       placeholder="Auto-generated from Barangay (e.g. 026-20-0001-001-01)"
                       class="field font-mono"
                       :class="
-                        !isPinLocked && form.pin.trim() && !pinFormatValid
+                        canEditRegistrationData && !isPinLocked && form.pin.trim() && !pinFormatValid
                           ? 'border-red-400 focus:ring-red-500'
                           : ''
                       "
                     />
                   </label>
-                  <p v-if="!isPinLocked && form.pin.trim() && !pinFormatValid" class="text-xs text-red-600">
+                  <p v-if="canEditRegistrationData && !isPinLocked && form.pin.trim() && !pinFormatValid" class="text-xs text-red-600">
                     PIN must match numeric BLGF format (e.g. 026-20-0001-001-01).
                   </p>
                   <p v-else class="text-xs text-gray-500">
@@ -239,7 +251,7 @@
                     >
                       Auto-assigned next available BLGF PIN
                     </span>
-                    <span v-else-if="barangay && !isPinLocked" class="text-gray-500">
+                    <span v-else-if="barangay && canEditRegistrationData && !isPinLocked" class="text-gray-500">
                       Editable if parcel has an existing Tax Map PIN
                       <button
                         type="button"
@@ -249,11 +261,11 @@
                         Auto-suggest PIN
                       </button>
                     </span>
-                    <span v-else-if="!barangay && !isPinLocked" class="text-gray-400">
+                    <span v-else-if="!barangay && canEditRegistrationData && !isPinLocked" class="text-gray-400">
                       {{ embeddedInWizard ? 'Select a Barangay on Step 2 to auto-assign PIN' : 'Barangay required to auto-assign PIN' }}
                     </span>
                     <span v-else class="text-gray-500">
-                      Confirmed property identifier
+                      {{ canEditRegistrationData ? 'Confirmed property identifier' : 'Read-only registration identifier' }}
                     </span>
                     <span v-if="barangay" class="text-emerald-700 font-medium">
                       Brgy. {{ barangay }}
@@ -266,7 +278,7 @@
                     <span class="lbl">ARP / Previous TD Number</span>
                     <input
                       v-model="form.arp_number"
-                      :disabled="!canEdit"
+                      :readonly="!canEditRegistrationData"
                       placeholder="Optional (if previously declared)"
                       class="field"
                     />
@@ -362,7 +374,7 @@
                     Attach Crop Cert →
                   </button>
                   <button
-                    v-if="canEdit && form.items.length > 1 && !(item.item_type === 'Land' && i === 0)"
+                    v-if="canEditRegistrationData && form.items.length > 1 && !(item.item_type === 'Land' && i === 0)"
                     type="button"
                     class="text-xs font-semibold text-red-600 hover:text-red-800"
                     @click="removeItem(i)"
@@ -381,7 +393,7 @@
                       <span class="lbl">Plant / Tree Species</span>
                       <select
                         :value="item.details?.plant_kind ?? 'Coconut'"
-                        :disabled="!canEdit"
+                        :disabled="!canEditRegistrationData"
                         class="field"
                         @change="onPlantKindChange(item, ($event.target as HTMLSelectElement).value)"
                       >
@@ -400,7 +412,7 @@
                       <input
                         :value="item.details?.custom_plant_kind ?? ''"
                         type="text"
-                        :disabled="!canEdit"
+                        :readonly="!canEditRegistrationData"
                         class="field"
                         placeholder="Enter plant/tree name"
                         @input="onCustomPlantNameChange(item, ($event.target as HTMLInputElement).value)"
@@ -412,7 +424,7 @@
                     <span class="lbl">Age of Plant (Years)</span>
                     <select
                       :value="displayedPlantAgeBracket(item)"
-                      :disabled="!canEdit"
+                      :disabled="!canEditRegistrationData"
                       class="field font-bold text-emerald-700"
                       @change="onPlantAgeBracketChange(item, ($event.target as HTMLSelectElement).value)"
                     >
@@ -424,7 +436,7 @@
                     <span class="lbl">Bearing Status</span>
                     <select
                       :value="item.details?.bearing_status ?? item.details?.fruit_classification ?? 'Bearing'"
-                      :disabled="!canEdit"
+                      :disabled="!canEditRegistrationData"
                       class="field"
                       @change="onBearingStatusChange(item, ($event.target as HTMLSelectElement).value as 'Bearing' | 'Non-bearing' | 'N/A')"
                     >
@@ -439,7 +451,7 @@
                       type="number"
                       min="1"
                       step="1"
-                      :disabled="!canEdit"
+                      :readonly="!canEditRegistrationData"
                       class="field"
                       @input="onPlantQuantityChange(item)"
                     />
@@ -450,7 +462,7 @@
                 <template v-else-if="item.item_type === 'Building'">
                   <label class="text-sm">
                     <span class="lbl">Classification</span>
-                    <select v-model="item.classification" :disabled="!canEdit" class="field" @change="lookupSmv(item)">
+                    <select v-model="item.classification" :disabled="!canEditRegistrationData" class="field" @change="lookupSmv(item)">
                       <option v-if="!landClassifications.includes(item.classification)" :value="item.classification">
                         {{ item.classification }} (existing)
                       </option>
@@ -459,7 +471,7 @@
                   </label>
                   <label class="text-sm">
                     <span class="lbl">Actual Use</span>
-                    <select v-model="item.actual_use" :disabled="!canEdit" class="field" @change="onActualUseChange(item)">
+                    <select v-model="item.actual_use" :disabled="!canEditRegistrationData" class="field" @change="onActualUseChange(item)">
                       <option v-if="!actualUseOptions.includes(item.actual_use)" :value="item.actual_use">
                         {{ item.actual_use }} (existing)
                       </option>
@@ -470,7 +482,7 @@
                     <span class="lbl">Structural Type</span>
                     <select
                       :value="item.details?.structural_type ?? ''"
-                      :disabled="!canEdit"
+                      :disabled="!canEditRegistrationData"
                       class="field"
                       @change="setBuildingStructuralType(item, ($event.target as HTMLSelectElement).value)"
                     >
@@ -491,7 +503,7 @@
                       type="number"
                       min="0"
                       step="0.01"
-                      :disabled="!canEdit || hasFloorValuations(item)"
+                      :readonly="!canEditRegistrationData || hasFloorValuations(item)"
                       class="field"
                     />
                     <p class="mt-1 text-xs text-gray-500">Enter the combined floor area, not only the ground-floor footprint.</p>
@@ -503,7 +515,7 @@
                       type="number"
                       min="1"
                       step="1"
-                      :disabled="!canEdit"
+                      :readonly="!canEditRegistrationData"
                       class="field"
                       @input="setBuildingStoreys(item, ($event.target as HTMLInputElement).value)"
                     />
@@ -515,7 +527,7 @@
                       type="number"
                       min="1800"
                       :max="currentYear"
-                      :disabled="!canEdit"
+                      :readonly="!canEditRegistrationData"
                       class="field"
                       @input="setBuildingYear(item, ($event.target as HTMLInputElement).value)"
                     />
@@ -563,15 +575,12 @@
                         @input="setFloorArea(item, floorValue.floor, ($event.target as HTMLInputElement).value)"
                         @blur="persistBuildingPricing(item)"
                       />
-                      <input
-                        :value="floorValue.unit_value"
-                        type="number"
-                        min="0"
-                        step="0.01"
+                      <CurrencyInput
+                        :model-value="floorValue.unit_value"
                         :disabled="!canEdit && !canAdjustBuildingPricing"
                         class="field"
                         :aria-label="`Floor ${floorValue.floor} unit value per square meter`"
-                        @input="setFloorUnitValue(item, floorValue.floor, ($event.target as HTMLInputElement).value)"
+                        @update:model-value="setFloorUnitValue(item, floorValue.floor, $event ?? 0)"
                         @blur="persistBuildingPricing(item)"
                       />
                     </div>
@@ -593,7 +602,7 @@
                         </h4>
                       </div>
                       <span
-                        v-if="canEdit"
+                        v-if="canEditRegistrationData"
                         class="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-100 text-amber-900"
                       >
                         Required before submission
@@ -603,11 +612,11 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <label class="text-sm">
                         <span class="lbl">
-                          Declared Classification <span v-if="canEdit" class="text-red-600">*</span>
+                          Declared Classification <span v-if="canEditRegistrationData" class="text-red-600">*</span>
                         </span>
                         <select
                           v-model="item.classification"
-                          :disabled="!canEdit"
+                          :disabled="!canEditRegistrationData"
                           class="field"
                           @change="onLandClassificationChange(item)"
                         >
@@ -624,7 +633,7 @@
                         <span class="lbl">Declared Actual Use</span>
                         <select
                           v-model="item.actual_use"
-                          :disabled="!canEdit"
+                          :disabled="!canEditRegistrationData"
                           class="field"
                           @change="onActualUseChange(item)"
                         >
@@ -658,7 +667,7 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <label class="text-sm">
                         <span class="lbl">
-                          Total Area <span v-if="canEdit" class="text-red-600">*</span>
+                          Total Area <span v-if="canEditRegistrationData" class="text-red-600">*</span>
                         </span>
                         <input
                           :value="landAreaInputs[i] ?? ''"
@@ -666,17 +675,17 @@
                           :step="landAreaUnit(item) === 'hectares' ? '0.0001' : '0.01'"
                           :min="landAreaUnit(item) === 'hectares' ? '0.0001' : '0.01'"
                           :placeholder="landAreaUnit(item) === 'hectares' ? 'e.g. 1.7500' : 'e.g. 250.50'"
-                          :disabled="!canEdit"
+                          :readonly="!canEditRegistrationData"
                           class="field"
                           :class="
-                            canEdit && landAreaInputs[i] !== '' && Number(landAreaInputs[i]) <= 0
+                            canEditRegistrationData && landAreaInputs[i] !== '' && Number(landAreaInputs[i]) <= 0
                               ? 'border-red-400 focus:ring-red-500'
                               : ''
                           "
                           @input="onLandAreaInput(item, i, ($event.target as HTMLInputElement).value)"
                         />
                         <p
-                          v-if="canEdit && landAreaInputs[i] !== '' && Number(landAreaInputs[i]) <= 0"
+                          v-if="canEditRegistrationData && landAreaInputs[i] !== '' && Number(landAreaInputs[i]) <= 0"
                           class="mt-1 text-xs text-red-600"
                         >
                           Total Area must be a positive number.
@@ -687,11 +696,11 @@
                       </label>
                       <label class="text-sm">
                         <span class="lbl">
-                          Area Unit <span v-if="canEdit" class="text-red-600">*</span>
+                          Area Unit <span v-if="canEditRegistrationData" class="text-red-600">*</span>
                         </span>
                         <select
                           :value="landAreaUnit(item)"
-                          :disabled="!canEdit"
+                          :disabled="!canEditRegistrationData"
                           class="field"
                           @change="onLandAreaUnitChange(item, i, ($event.target as HTMLSelectElement).value as 'sq.m' | 'hectares')"
                         >
@@ -706,7 +715,7 @@
                     <span class="lbl">Sub-classification</span>
                     <select
                       :value="item.details?.sub_classification ?? ''"
-                      :disabled="!canEdit"
+                      :disabled="!canEditRegistrationData"
                       class="field"
                       @change="setLandSubClassification(item, ($event.target as HTMLSelectElement).value)"
                     >
@@ -728,18 +737,15 @@
                     Unit Value (₱{{ item.item_type === 'Plants/Trees' ? '/tree' : '/sq.m' }})
                   </span>
                   <div class="relative flex items-center gap-1.5">
-                    <input
-                      v-model.number="item.unit_value"
-                      type="number"
-                      min="0"
-                      step="0.01"
+                    <CurrencyInput
+                      :model-value="item.unit_value"
                       :disabled="
                         item.item_type === 'Plants/Trees'
                           ? !(canPriceCustomPlants && item.details?.plant_kind === 'Other')
                           : !canEdit
                       "
                       class="field font-semibold"
-                      @input="item.item_type === 'Plants/Trees' && onPlantUnitValueChange(item)"
+                      @update:model-value="setUnitValue(item, $event)"
                       @blur="
                         item.item_type === 'Plants/Trees' &&
                         item.details?.plant_kind === 'Other' &&
@@ -802,14 +808,11 @@
                 </label>
                 <label v-if="item.item_type === 'Building' && !hasFloorValuations(item)" class="text-sm">
                   <span class="lbl">Unit Value (₱/sq.m)</span>
-                  <input
-                    v-model.number="item.unit_value"
-                    type="number"
-                    min="0"
-                    step="0.01"
+                  <CurrencyInput
+                    :model-value="item.unit_value"
                     :disabled="!canAdjustBuildingPricing"
                     class="field font-semibold"
-                    @input="markBuildingUnitValueManual(item)"
+                    @update:model-value="setBuildingUnitValue(item, $event)"
                     @blur="persistBuildingPricing(item)"
                   />
                 </label>
@@ -874,7 +877,7 @@
                 + Price Value
               </button>
               <button
-                v-if="canEdit"
+                v-if="canEditRegistrationData"
                 type="button"
                 class="px-4 py-2 text-xs font-semibold border border-dashed border-purple-600 text-purple-700 rounded-lg hover:bg-purple-50 transition"
                 @click="addItem('Building')"
@@ -882,7 +885,7 @@
                 + Add Building
               </button>
               <button
-                v-if="canEdit"
+                v-if="canEditRegistrationData"
                 type="button"
                 class="px-4 py-2 text-xs font-semibold border border-dashed border-emerald-600 text-emerald-700 rounded-lg hover:bg-emerald-50 transition flex items-center gap-1.5"
                 @click="addItem('Plants/Trees')"
@@ -1002,11 +1005,15 @@
 
             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
               <div class="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
-                <p class="text-xs text-gray-500">Basic Tax (1%)</p>
+                <p class="text-xs text-gray-500">
+                  Basic Tax ({{ taxSummary?.basic_tax_rate_pct ?? 1 }}%)
+                </p>
                 <p class="text-base font-bold text-gray-900 mt-1">{{ peso(taxSummary?.basic_tax_amount ?? (totals.av * 0.01)) }}</p>
               </div>
               <div class="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
-                <p class="text-xs text-gray-500">Special Education Fund (1%)</p>
+                <p class="text-xs text-gray-500">
+                  Special Education Fund ({{ taxSummary?.sef_tax_rate_pct ?? 1 }}%)
+                </p>
                 <p class="text-base font-bold text-gray-900 mt-1">{{ peso(taxSummary?.sef_tax_amount ?? (totals.av * 0.01)) }}</p>
               </div>
               <div class="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200">
@@ -1014,7 +1021,9 @@
                 <p class="text-lg font-bold text-emerald-900 mt-1">{{ peso(taxSummary?.total_annual_tax ?? (totals.av * 0.02)) }}</p>
               </div>
               <div class="p-3.5 rounded-lg bg-blue-50 border border-blue-200">
-                <p class="text-xs text-blue-700 font-semibold">Advance Prompt Discount (10%)</p>
+                <p class="text-xs text-blue-700 font-semibold">
+                  Estimated Prompt-payment Discount ({{ taxSummary?.prompt_discount_pct ?? 10 }}%)
+                </p>
                 <p class="text-base font-bold text-blue-900 mt-1">
                   {{ peso(taxSummary?.discounted_annual_tax ?? ((totals.av * 0.02) * 0.9)) }}
                 </p>
@@ -1042,6 +1051,54 @@
                   <span class="text-gray-500 font-semibold">Q4 (on/before Dec 31)</span>
                   <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(taxSummary?.quarterly_installment ?? ((totals.av * 0.02) / 4)) }}</p>
                 </div>
+              </div>
+
+              <div
+                v-if="taxSummary?.rate_version"
+                class="rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-3 text-xs text-sky-950 space-y-1"
+              >
+                <p class="font-semibold">
+                  Tax-rate source for {{ taxSummary.rate_version.tax_year }}:
+                  {{ taxSummary.rate_version.status }}
+                  <template v-if="taxSummary.rate_version.effective_year">
+                    (effective {{ taxSummary.rate_version.effective_year }})
+                  </template>
+                </p>
+                <p v-if="taxSummary.rate_version.ordinance_name">
+                  {{ taxSummary.rate_version.ordinance_name }}
+                </p>
+                <p v-if="taxSummary.rate_version.change_note">
+                  {{ taxSummary.rate_version.change_note }}
+                </p>
+                <p>
+                  Delinquency interest and penalties are calculated against the applicable tax bill during
+                  billing/collection; they are not added to this property appraisal estimate.
+                </p>
+              </div>
+
+              <div
+                v-if="assessment?.status_histories?.length"
+                class="rounded-xl border border-gray-200 bg-white p-5 space-y-3"
+              >
+                <h4 class="text-sm font-bold text-gray-900">Assessment Workflow History</h4>
+                <ol class="space-y-3">
+                  <li
+                    v-for="entry in assessment.status_histories"
+                    :key="entry.id"
+                    class="border-l-2 border-primary-200 pl-3 text-xs"
+                  >
+                    <p class="font-semibold text-gray-900">
+                      {{ entry.from_status ? `${entry.from_status} → ` : '' }}{{ entry.to_status }}
+                    </p>
+                    <p class="text-gray-500">
+                      {{ entry.actor?.full_name || 'System' }} ·
+                      {{ new Date(entry.created_at).toLocaleString('en-PH') }}
+                    </p>
+                    <p v-if="entry.remarks" class="mt-1 whitespace-pre-wrap text-gray-700">
+                      {{ entry.remarks }}
+                    </p>
+                  </li>
+                </ol>
               </div>
             </div>
           </div>
@@ -1456,6 +1513,7 @@ import type {
   PropertyDocument,
 } from '@/stores/property'
 import LandPhotosGallery from '@/components/assessment/LandPhotosGallery.vue'
+import CurrencyInput from '@/components/assessment/CurrencyInput.vue'
 import ReassessmentModal from '@/components/assessment/ReassessmentModal.vue'
 import DocumentPreviewModal from '@/components/review/DocumentPreviewModal.vue'
 
@@ -1657,6 +1715,9 @@ const canEdit = computed(
     props.role === 'clerk' &&
     (!assessment.value || ['Draft', 'Returned'].includes(assessment.value.status)),
 )
+const canEditRegistrationData = computed(
+  () => props.embeddedInWizard && canEdit.value,
+)
 const isPinLocked = computed(
   () =>
     !canEdit.value ||
@@ -1792,7 +1853,7 @@ const onLandClassificationChange = (item: AssessmentItemInput) => {
 
 const autoSuggestPin = async (force = false) => {
   const trimmedBarangay = (props.barangay || '').trim()
-  if (!trimmedBarangay || isPinLocked.value) return
+  if (!canEditRegistrationData.value || !trimmedBarangay || isPinLocked.value) return
   const currentPin = form.pin.trim()
   const pinIsAutoOrEmpty = !currentPin || currentPin === lastAutoAssignedPin.value
   if (!force && !pinIsAutoOrEmpty) return
@@ -2298,7 +2359,7 @@ const setFloorArea = (item: AssessmentItemInput, floorNumber: number, value: str
   buildingPricingError.value = ''
 }
 
-const setFloorUnitValue = (item: AssessmentItemInput, floorNumber: number, value: string) => {
+const setFloorUnitValue = (item: AssessmentItemInput, floorNumber: number, value: number | string) => {
   const floorValuations = item.details?.floor_valuations ?? []
   item.details = {
     ...(item.details ?? {}),
@@ -2375,6 +2436,16 @@ const onPlantUnitValueChange = (item: AssessmentItemInput) => {
   if (canPriceCustomPlants.value && item.details?.plant_kind === 'Other') {
     item.details = { ...(item.details ?? {}), manual_unit_value: true }
   }
+}
+
+const setUnitValue = (item: AssessmentItemInput, value: number | null) => {
+  item.unit_value = value ?? 0
+  if (item.item_type === 'Plants/Trees') onPlantUnitValueChange(item)
+}
+
+const setBuildingUnitValue = (item: AssessmentItemInput, value: number | null) => {
+  item.unit_value = value ?? 0
+  markBuildingUnitValueManual(item)
 }
 
 const persistCustomPlantPricing = async (item: AssessmentItemInput) => {
@@ -2652,7 +2723,7 @@ const load = async (silent = false) => {
   if (!error.value && form.items.length > 0) {
     emitLiveItems()
     emitPropertySync()
-    if (!isPinLocked.value && props.barangay && !form.pin.trim()) {
+    if (canEditRegistrationData.value && !isPinLocked.value && props.barangay && !form.pin.trim()) {
       void autoSuggestPin(false)
     }
   }
@@ -2665,7 +2736,7 @@ onMounted(() => {
       emitLiveItems()
       emitPropertySync()
     }
-    if (!isPinLocked.value && props.barangay && !form.pin.trim()) {
+    if (canEditRegistrationData.value && !isPinLocked.value && props.barangay && !form.pin.trim()) {
       void autoSuggestPin(false)
     }
     if (!props.initialAssessment.valuation_summary) {
@@ -2702,7 +2773,7 @@ const payload = () => ({
 })
 
 const validateBeforeSave = (): boolean => {
-  if (!isPinLocked.value && form.pin.trim() && !pinFormatValid.value) {
+  if (canEditRegistrationData.value && !isPinLocked.value && form.pin.trim() && !pinFormatValid.value) {
     error.value = 'PIN must match numeric BLGF format (e.g. 026-20-0001-001-01).'
     return false
   }

@@ -139,6 +139,55 @@ class BillingSettingsService
         ]);
     }
 
+    /**
+     * Resolve appraisal rates without ever borrowing a rate version from a later tax year.
+     */
+    public function forAppraisalTaxYear(int $year): array
+    {
+        $version = BillingRateVersion::query()
+            ->where('effective_year', '<=', $year)
+            ->orderByDesc('effective_year')
+            ->orderByDesc('created_at')
+            ->first();
+
+        if (! $version) {
+            $settings = $this->all();
+            $firstVersionYear = BillingRateVersion::query()->min('effective_year');
+            $firstConfiguredYear = (int) ($settings['effectiveTaxYear'] ?? now()->year);
+            $earliestKnownYear = $firstVersionYear === null
+                ? $firstConfiguredYear
+                : min((int) $firstVersionYear, $firstConfiguredYear);
+
+            if ($year < $earliestKnownYear) {
+                throw ValidationException::withMessages([
+                    'effective_year' => "No rate history is available for appraisal tax year {$year}. Add the applicable historical rate before calculating this appraisal.",
+                ]);
+            }
+
+            return array_merge($settings, [
+                'effectiveTaxYear' => $year,
+                'rateVersionEffectiveYear' => null,
+                'rateVersionStatus' => 'Configured default',
+            ]);
+        }
+
+        return array_merge($this->all(), [
+            'effectiveTaxYear' => $year,
+            'rateVersionEffectiveYear' => (int) $version->effective_year,
+            'rateVersionStatus' => (int) $version->effective_year < now()->year
+                ? 'Historical'
+                : ((int) $version->effective_year > now()->year ? 'Scheduled' : 'Active'),
+            'basicRatePct' => (float) $version->basic_rate_pct,
+            'sefRatePct' => (float) $version->sef_rate_pct,
+            'monthlyPenaltyPct' => (float) $version->monthly_penalty_pct,
+            'maxPenaltyMonths' => (int) $version->max_penalty_months,
+            'advanceDiscountPct' => (float) $version->advance_discount_pct,
+            'promptDiscountPct' => (float) $version->prompt_discount_pct,
+            'billOrOrdinanceName' => $version->ordinance_name,
+            'changeNote' => $version->change_note,
+        ]);
+    }
+
     public function versionForTaxYear(int $year): ?BillingRateVersion
     {
         $version = BillingRateVersion::query()
@@ -148,9 +197,9 @@ class BillingSettingsService
             ->first();
 
         return $version ?? BillingRateVersion::query()
-                ->orderBy('effective_year')
-                ->orderBy('created_at')
-                ->first();
+            ->orderBy('effective_year')
+            ->orderBy('created_at')
+            ->first();
     }
 
     private function toHistoryEntry(BillingRateVersion $version): array

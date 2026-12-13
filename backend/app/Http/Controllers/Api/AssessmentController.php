@@ -182,7 +182,7 @@ class AssessmentController extends Controller
             'is_taxable' => ['nullable', 'boolean'],
             'annual_tax_increase_pct' => ['nullable', 'numeric'],
             'annual_tax_increase_enabled' => ['nullable', 'boolean'],
-            'effective_year' => ['nullable', 'integer'],
+            'effective_year' => ['nullable', 'integer', 'min:2000', 'max:2099'],
             'items' => ['required', 'array'],
             'items.*.item_type' => ['required', 'string'],
             'items.*.classification' => ['required', 'string'],
@@ -429,7 +429,7 @@ class AssessmentController extends Controller
             'arp_number' => ['nullable', 'string', 'max:60'],
             'is_taxable' => ['nullable', 'boolean'],
             'exemption_reason' => ['nullable', 'string'],
-            'effective_year' => ['nullable', 'integer'],
+            'effective_year' => ['nullable', 'integer', 'min:2000', 'max:2099'],
             'effective_quarter' => ['nullable', 'integer'],
             'annual_tax_increase_pct' => ['nullable', 'numeric'],
             'annual_tax_increase_enabled' => ['nullable', 'boolean'],
@@ -688,7 +688,7 @@ class AssessmentController extends Controller
         $data = $request->validate([
             'adjustment_pct' => ['required', 'numeric'],
             'reassessment_type' => ['nullable', 'string'],
-            'effective_year' => ['nullable', 'integer'],
+            'effective_year' => ['nullable', 'integer', 'min:2000', 'max:2099'],
             'effective_quarter' => ['nullable', 'integer'],
         ]);
 
@@ -712,7 +712,7 @@ class AssessmentController extends Controller
             'reassessment_type' => ['required', 'string'], // Increase, Decrease, GeneralRevision, etc.
             'reason' => ['required', 'string', 'max:500'],
             'remarks' => ['nullable', 'string', 'max:1000'],
-            'effective_year' => ['nullable', 'integer'],
+            'effective_year' => ['nullable', 'integer', 'min:2000', 'max:2099'],
             'effective_quarter' => ['nullable', 'integer'],
             'adjustment_mode' => ['nullable', 'string'],
         ]);

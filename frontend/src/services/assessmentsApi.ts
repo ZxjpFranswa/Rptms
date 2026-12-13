@@ -125,6 +125,16 @@ export interface TaxSummary {
   prompt_discount_pct: number
   prompt_discount_amount: number
   discounted_annual_tax: number
+  rate_version?: {
+    tax_year: number
+    effective_year: number | null
+    status: string
+    ordinance_name?: string | null
+    change_note?: string | null
+    monthly_penalty_pct: number
+    max_penalty_months: number
+    advance_discount_pct: number
+  }
 }
 
 export interface YearlyProjection {

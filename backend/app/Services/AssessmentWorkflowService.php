@@ -114,6 +114,12 @@ class AssessmentWorkflowService
             $effectiveQuarter = (int) Arr::get($payload, 'effective_quarter', 1);
             $barangay = trim((string) ($application->location?->barangay ?: $application->barangay));
 
+            if ($effectiveYear < 2000 || $effectiveYear > 2099) {
+                throw ValidationException::withMessages([
+                    'effective_year' => 'Effective year must be between 2000 and 2099.',
+                ]);
+            }
+
             $computed = $this->calculator->computeTotals($itemsData, $isTaxable, [
                 'annual_tax_increase_pct' => $annualIncreasePct,
                 'annual_tax_increase_enabled' => $annualIncreaseEnabled,
@@ -433,6 +439,12 @@ class AssessmentWorkflowService
             }
 
             $isTaxable = $existing ? ($existing->taxability_status === 'Taxable') : true;
+
+            if ($effectiveYear < 2000 || $effectiveYear > 2099) {
+                throw ValidationException::withMessages([
+                    'effective_year' => 'Effective year must be between 2000 and 2099.',
+                ]);
+            }
 
             $computed = $this->calculator->computeTotals($itemsData, $isTaxable, [
                 'annual_tax_increase_pct' => 0.0,
@@ -1501,6 +1513,7 @@ class AssessmentWorkflowService
     {
         $adjustmentPct = (float) Arr::get($payload, 'adjustment_pct', 0.0);
         $type = Arr::get($payload, 'reassessment_type', $adjustmentPct >= 0 ? 'Increase' : 'Decrease');
+        $effectiveYear = (int) Arr::get($payload, 'effective_year', now()->year);
         $prevMv = (float) $assessment->total_market_value;
         $prevAv = (float) $assessment->total_assessed_value;
 
@@ -1527,20 +1540,26 @@ class AssessmentWorkflowService
             $computed = $this->calculator->computeTotals(
                 $scaledItems,
                 $assessment->taxability_status === 'Taxable',
-                ['barangay' => $assessment->application?->location?->barangay ?: ($assessment->application?->barangay ?? '')],
+                [
+                    'barangay' => $assessment->application?->location?->barangay ?: ($assessment->application?->barangay ?? ''),
+                    'effective_year' => $effectiveYear,
+                ],
             );
             $newMv = (float) $computed['total_market_value'];
             $newAv = (float) $computed['total_assessed_value'];
+            $taxRates = $computed['tax_summary'];
         } else {
             $newMv = round($prevMv * $factor, 2);
             $newAv = round($prevAv * $factor, 2);
+            $taxRates = $this->calculator->computeTotals([], true, ['effective_year' => $effectiveYear])['tax_summary'];
         }
 
         $diffMv = round($newMv - $prevMv, 2);
         $diffAv = round($newAv - $prevAv, 2);
 
-        $prevTax = round($prevAv * 0.02, 2);
-        $newTax = round($newAv * 0.02, 2);
+        $combinedRatePct = (float) $taxRates['basic_tax_rate_pct'] + (float) $taxRates['sef_tax_rate_pct'];
+        $prevTax = round($prevAv * ($combinedRatePct / 100), 2);
+        $newTax = round($newAv * ($combinedRatePct / 100), 2);
         $diffTax = round($newTax - $prevTax, 2);
 
         return [
@@ -1555,8 +1574,10 @@ class AssessmentWorkflowService
             'previous_annual_tax' => $prevTax,
             'new_annual_tax' => $newTax,
             'difference_annual_tax' => $diffTax,
-            'effective_year' => (int) Arr::get($payload, 'effective_year', date('Y')),
+            'effective_year' => $effectiveYear,
             'effective_quarter' => (int) Arr::get($payload, 'effective_quarter', 1),
+            'basic_tax_rate_pct' => (float) $taxRates['basic_tax_rate_pct'],
+            'sef_tax_rate_pct' => (float) $taxRates['sef_tax_rate_pct'],
         ];
     }
 
@@ -1875,7 +1896,10 @@ class AssessmentWorkflowService
         $computed = $this->calculator->computeTotals(
             $itemsData,
             $assessment->taxability_status === 'Taxable',
-            ['barangay' => $barangay],
+            [
+                'barangay' => $barangay,
+                'effective_year' => (int) ($assessment->effective_year ?? now()->year),
+            ],
         );
 
         foreach ($computed['items'] as $index => $computedItem) {

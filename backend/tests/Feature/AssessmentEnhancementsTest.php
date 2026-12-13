@@ -7,6 +7,7 @@ use App\Enums\UserRole;
 use App\Models\Application;
 use App\Models\ApplicationPropertyDetail;
 use App\Models\Assessment;
+use App\Models\BillingRateVersion;
 use App\Models\Taxpayer;
 use App\Models\User;
 use App\Services\AppraisalCalculationService;
@@ -204,6 +205,91 @@ class AssessmentEnhancementsTest extends TestCase
         $this->assertCount(5, $res->json('annual_tax_increase.projections'));
         $this->assertEquals(2026, $res->json('annual_tax_increase.projections.0.year'));
         $this->assertEquals(2027, $res->json('annual_tax_increase.projections.1.year'));
+    }
+
+    public function test_appraisal_tax_summary_uses_effective_rate_history_and_scheduled_rates(): void
+    {
+        $year = (int) now()->year;
+        BillingRateVersion::query()->delete();
+
+        BillingRateVersion::create([
+            'effective_year' => $year,
+            'basic_rate_pct' => 2.0,
+            'sef_rate_pct' => 1.5,
+            'monthly_penalty_pct' => 3.0,
+            'max_penalty_months' => 36,
+            'advance_discount_pct' => 20.0,
+            'prompt_discount_pct' => 5.0,
+            'ordinance_name' => 'Current Rates',
+            'change_note' => 'Current rate schedule',
+            'status' => 'Active',
+        ]);
+        BillingRateVersion::create([
+            'effective_year' => $year + 1,
+            'basic_rate_pct' => 2.5,
+            'sef_rate_pct' => 2.5,
+            'monthly_penalty_pct' => 2.0,
+            'max_penalty_months' => 36,
+            'advance_discount_pct' => 20.0,
+            'prompt_discount_pct' => 10.0,
+            'ordinance_name' => 'Scheduled Rates',
+            'change_note' => 'Future rate schedule',
+            'status' => 'Scheduled',
+        ]);
+
+        $response = $this->actingAs($this->clerk)->postJson('/api/assessments/calculate', [
+            'effective_year' => $year,
+            'is_taxable' => true,
+            'items' => [[
+                'item_type' => 'Land',
+                'classification' => 'Agricultural',
+                'actual_use' => 'Agricultural',
+                'area_sqm' => 1000,
+                'unit_value' => 500,
+            ]],
+        ])->assertOk();
+
+        $assessedValue = (float) $response->json('total_assessed_value');
+        $response->assertJsonPath('tax_summary.basic_tax_rate_pct', 2)
+            ->assertJsonPath('tax_summary.sef_tax_rate_pct', 1.5)
+            ->assertJsonPath('tax_summary.prompt_discount_pct', 5)
+            ->assertJsonPath('tax_summary.rate_version.effective_year', $year);
+        $this->assertEquals(
+            round($assessedValue * 0.025, 2),
+            $response->json('annual_tax_increase.projections.1.basic_tax'),
+        );
+        $this->assertEquals(
+            round($assessedValue * 0.025, 2),
+            $response->json('annual_tax_increase.projections.1.sef_tax'),
+        );
+    }
+
+    public function test_appraisal_rejects_tax_years_with_no_historical_rate_version(): void
+    {
+        BillingRateVersion::query()->delete();
+        BillingRateVersion::create([
+            'effective_year' => now()->year,
+            'basic_rate_pct' => 1.0,
+            'sef_rate_pct' => 1.0,
+            'monthly_penalty_pct' => 2.0,
+            'max_penalty_months' => 36,
+            'advance_discount_pct' => 20.0,
+            'prompt_discount_pct' => 10.0,
+            'status' => 'Active',
+        ]);
+
+        $this->actingAs($this->clerk)->postJson('/api/assessments/calculate', [
+            'effective_year' => now()->year - 1,
+            'is_taxable' => true,
+            'items' => [[
+                'item_type' => 'Land',
+                'classification' => 'Agricultural',
+                'actual_use' => 'Agricultural',
+                'area_sqm' => 1000,
+                'unit_value' => 500,
+            ]],
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['effective_year']);
     }
 
     public function test_assessment_level_is_derived_from_actual_use_not_classification(): void

@@ -13,6 +13,10 @@ use Illuminate\Validation\ValidationException;
 
 class AppraisalCalculationService
 {
+    public function __construct(
+        private readonly BillingSettingsService $billingSettings,
+    ) {}
+
     public const PLANT_BEARING_ADDON_SETTING_KEY = 'smv_plant_bearing_addon';
 
     public const PLANT_AGE_BRACKETS = [
@@ -744,7 +748,8 @@ class AppraisalCalculationService
         float $baseAssessedValue,
         float $annualIncreasePct,
         int $startYear,
-        int $years = 5
+        int $years = 5,
+        array $ratesByYear = [],
     ): array {
         $projections = [];
         $currMv = $baseMarketValue;
@@ -759,9 +764,10 @@ class AppraisalCalculationService
                 $currAv = round($currAv * $factor, 2);
             }
 
-            $basicTax = round($currAv * 0.01, 2); // 1.0% Basic Real Property Tax
-            $sefTax = round($currAv * 0.01, 2);   // 1.0% Special Education Fund
-            $totalTax = round($basicTax + $sefTax, 2); // 2.0% Total Annual Tax
+            $rates = $ratesByYear[$year] ?? ['basicRatePct' => 1.0, 'sefRatePct' => 1.0];
+            $basicTax = round($currAv * ((float) $rates['basicRatePct'] / 100), 2);
+            $sefTax = round($currAv * ((float) $rates['sefRatePct'] / 100), 2);
+            $totalTax = round($basicTax + $sefTax, 2);
             $quarterly = round($totalTax / 4, 2);
 
             $prevTotalTax = $i > 0 ? $projections[$i - 1]['total_annual_tax'] : $totalTax;
@@ -850,30 +856,34 @@ class AppraisalCalculationService
             ? round(($totalAssessedValue / $totalMarketValue) * 100, 2)
             : 0.0;
 
-        // Standard RPT Tax Computation Summary
-        $basicTaxRatePct = 1.00; // 1% Basic Real Property Tax
-        $sefRatePct = 1.00;      // 1% Special Education Fund
+        $startYear = (int) Arr::get($options, 'effective_year', date('Y'));
+        $ratesByYear = [];
+        for ($year = $startYear; $year < $startYear + 5; $year++) {
+            $ratesByYear[$year] = $this->billingSettings->forAppraisalTaxYear($year);
+        }
+        $effectiveYearRates = $ratesByYear[$startYear];
+        $basicTaxRatePct = (float) $effectiveYearRates['basicRatePct'];
+        $sefRatePct = (float) $effectiveYearRates['sefRatePct'];
         $basicTaxAmount = round($totalAssessedValue * ($basicTaxRatePct / 100), 2);
         $sefTaxAmount = round($totalAssessedValue * ($sefRatePct / 100), 2);
         $totalAnnualTax = round($basicTaxAmount + $sefTaxAmount, 2);
         $quarterlyInstallment = round($totalAnnualTax / 4, 2);
 
-        // Prompt payment discount (10% standard LGC prompt discount for full advance payment)
-        $promptPaymentDiscountPct = 10.0;
+        // This is an estimate only; actual discounts are validated and applied during payment.
+        $promptPaymentDiscountPct = (float) $effectiveYearRates['promptDiscountPct'];
         $promptDiscountAmount = round($totalAnnualTax * ($promptPaymentDiscountPct / 100), 2);
         $discountedTotalTax = round($totalAnnualTax - $promptDiscountAmount, 2);
 
         // Yearly tax escalation / annual increase projections
         $annualIncreasePct = (float) Arr::get($options, 'annual_tax_increase_pct', 0.0);
         $annualIncreaseEnabled = (bool) Arr::get($options, 'annual_tax_increase_enabled', false);
-        $startYear = (int) Arr::get($options, 'effective_year', date('Y'));
-
         $yearlyProjections = $this->calculateYearlyProjections(
             $totalMarketValue,
             $totalAssessedValue,
             $annualIncreaseEnabled ? $annualIncreasePct : 0.0,
             $startYear,
-            5
+            5,
+            $ratesByYear,
         );
 
         return [
@@ -932,6 +942,16 @@ class AppraisalCalculationService
                 'prompt_discount_pct' => $promptPaymentDiscountPct,
                 'prompt_discount_amount' => $promptDiscountAmount,
                 'discounted_annual_tax' => $discountedTotalTax,
+                'rate_version' => [
+                    'tax_year' => $startYear,
+                    'effective_year' => $effectiveYearRates['rateVersionEffectiveYear'],
+                    'status' => $effectiveYearRates['rateVersionStatus'],
+                    'ordinance_name' => $effectiveYearRates['billOrOrdinanceName'] ?? null,
+                    'change_note' => $effectiveYearRates['changeNote'] ?? null,
+                    'monthly_penalty_pct' => (float) $effectiveYearRates['monthlyPenaltyPct'],
+                    'max_penalty_months' => (int) $effectiveYearRates['maxPenaltyMonths'],
+                    'advance_discount_pct' => (float) $effectiveYearRates['advanceDiscountPct'],
+                ],
             ],
             'annual_tax_increase' => [
                 'enabled' => $annualIncreaseEnabled,
