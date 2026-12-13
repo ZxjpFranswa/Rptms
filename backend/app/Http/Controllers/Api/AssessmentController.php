@@ -211,25 +211,32 @@ class AssessmentController extends Controller
      */
     public function smvValues(Request $request): JsonResponse
     {
-        $barangay = $request->query('barangay');
-        $classification = $request->query('classification');
+        $filters = $request->validate([
+            'barangay' => ['nullable', 'string'],
+            'classification' => ['nullable', 'string'],
+            'effective_year' => ['nullable', 'integer', 'min:1900', 'max:2200'],
+        ]);
+        $effectiveYear = (int) ($filters['effective_year'] ?? now()->year);
 
         $query = SmvUnitValue::query();
-        if ($barangay) {
-            $query->where('barangay', $barangay);
+        if (! empty($filters['barangay'])) {
+            $query->where('barangay', $filters['barangay']);
         }
-        if ($classification) {
-            $query->where('classification', $classification);
+        if (! empty($filters['classification'])) {
+            $query->where('classification', $filters['classification']);
         }
 
-        return response()->json($query->get([
-            'id',
-            'barangay',
-            'classification',
-            'sub_classification',
-            'unit_value',
-            'revision_year',
-        ]));
+        return response()->json($query
+            ->where('revision_year', '<=', $effectiveYear)
+            ->orderByDesc('revision_year')
+            ->get([
+                'id',
+                'barangay',
+                'classification',
+                'sub_classification',
+                'unit_value',
+                'revision_year',
+            ]));
     }
 
     /**

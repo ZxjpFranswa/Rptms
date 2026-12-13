@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\UserRole;
 use App\Models\AssessmentLevelRule;
+use App\Models\BillingRateVersion;
 use App\Models\BuildingSmvRate;
 use App\Models\PlantSmvRate;
 use App\Models\SmvModifierRule;
@@ -35,7 +36,7 @@ class SmvAdministrationTest extends TestCase
             ->assertJsonStructure(['land', 'buildings', 'plants', 'assessment_levels', 'modifiers']);
 
         $this->actingAs($admin)->postJson('/api/admin/smv/land', [
-            'barangay' => 'Poblacion',
+            'barangay' => 'Bell (Poblacion)',
             'classification' => 'Residential',
             'sub_classification' => '1st Class',
             'unit_value' => 1250,
@@ -44,7 +45,7 @@ class SmvAdministrationTest extends TestCase
             ->assertJsonPath('unit_value', '1250.00');
 
         $this->actingAs($admin)->postJson('/api/admin/smv/land', [
-            'barangay' => 'Poblacion',
+            'barangay' => 'Bell (Poblacion)',
             'classification' => 'Residential',
             'sub_classification' => 'Interior',
             'unit_value' => 850,
@@ -52,7 +53,7 @@ class SmvAdministrationTest extends TestCase
         ])->assertCreated();
 
         $this->assertDatabaseHas('smv_unit_values', [
-            'barangay' => 'Poblacion',
+            'barangay' => 'Bell (Poblacion)',
             'classification' => 'Residential',
             'sub_classification' => '1st Class',
             'revision_year' => 2026,
@@ -60,7 +61,7 @@ class SmvAdministrationTest extends TestCase
 
         $calculation = $this->actingAs($clerk)->postJson('/api/assessments/calculate', [
             'is_taxable' => true,
-            'barangay' => 'Poblacion',
+            'barangay' => 'Bell (Poblacion)',
             'items' => [[
                 'item_type' => 'Land',
                 'classification' => 'Residential',
@@ -181,6 +182,98 @@ class SmvAdministrationTest extends TestCase
         $calculation->assertOk()
             ->assertJsonPath('items.0.assessment_level_pct', 60)
             ->assertJsonPath('items.0.assessed_value', 60000);
+    }
+
+    public function test_land_smv_uses_latest_revision_effective_for_appraisal_year_and_preserves_manual_values(): void
+    {
+        $clerk = User::factory()->create(['role' => UserRole::AssessmentClerk]);
+        $year = (int) now()->year;
+
+        BillingRateVersion::create([
+            'effective_year' => $year - 2,
+            'basic_rate_pct' => 1,
+            'sef_rate_pct' => 1,
+            'monthly_penalty_pct' => 2,
+            'max_penalty_months' => 36,
+            'advance_discount_pct' => 20,
+            'prompt_discount_pct' => 10,
+        ]);
+
+        foreach ([
+            [$year - 2, 1000],
+            [$year, 1250],
+            [$year + 2, 1500],
+        ] as [$revisionYear, $unitValue]) {
+            SmvUnitValue::create([
+                'barangay' => 'Revision Test',
+                'classification' => 'Residential',
+                'sub_classification' => 'Interior',
+                'actual_use' => 'Residential',
+                'unit_value' => $unitValue,
+                'revision_year' => $revisionYear,
+            ]);
+        }
+
+        $basePayload = [
+            'is_taxable' => true,
+            'barangay' => 'Revision Test',
+            'items' => [[
+                'item_type' => 'Land',
+                'classification' => 'Residential',
+                'actual_use' => 'Residential',
+                'area_sqm' => 100,
+                'unit_value' => 0,
+                'adjustment_factor_pct' => 0,
+                'details' => ['sub_classification' => 'Interior'],
+            ]],
+        ];
+
+        $this->actingAs($clerk)->postJson('/api/assessments/calculate', [
+            ...$basePayload,
+            'effective_year' => $year - 1,
+        ])->assertOk()
+            ->assertJsonPath('items.0.unit_value', 1000)
+            ->assertJsonPath('items.0.details.unit_value_source', 'smv_schedule')
+            ->assertJsonPath('items.0.details.smv_revision_year', $year - 2);
+
+        $this->actingAs($clerk)->postJson('/api/assessments/calculate', [
+            ...$basePayload,
+            'effective_year' => $year + 1,
+            'items' => [[
+                ...$basePayload['items'][0],
+                'unit_value' => 1250,
+                'details' => [
+                    'sub_classification' => 'Interior',
+                    'unit_value_source' => 'smv_schedule',
+                ],
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('items.0.unit_value', 1250)
+            ->assertJsonPath('items.0.details.smv_revision_year', $year);
+
+        $this->actingAs($clerk)->postJson('/api/assessments/calculate', [
+            ...$basePayload,
+            'effective_year' => $year + 1,
+            'items' => [[
+                ...$basePayload['items'][0],
+                'unit_value' => 777,
+                'details' => [
+                    'sub_classification' => 'Interior',
+                    'manual_unit_value' => true,
+                    'unit_value_source' => 'manual_override',
+                ],
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('items.0.unit_value', 777)
+            ->assertJsonPath('items.0.details.unit_value_source', 'manual_override');
+
+        $this->actingAs($clerk)->getJson(
+            '/api/assessments/smv?barangay=Revision%20Test&classification=Residential&effective_year='.($year + 1)
+        )
+            ->assertOk()
+            ->assertJsonCount(2)
+            ->assertJsonPath('0.revision_year', $year)
+            ->assertJsonPath('1.revision_year', $year - 2);
     }
 
     public function test_assessment_level_ranges_cannot_overlap_for_the_same_item_type_and_actual_use(): void

@@ -34,6 +34,8 @@ export interface AssessmentItemInput {
     year_built?: number
     age_years?: number
     manual_unit_value?: boolean
+    unit_value_source?: 'smv_schedule' | 'classification_fallback' | 'manual_override'
+    smv_revision_year?: number
     floor_valuations?: BuildingFloorValuation[]
     acquisition_cost?: number
     plant_kind?: string
@@ -380,10 +382,14 @@ export async function fetchAssessmentApi(applicationId: string): Promise<Assessm
   }
 }
 
-export async function fetchSmvApi(barangay: string, classification: string) {
-  const { data } = await useApi().get<{ sub_classification: string | null; unit_value: string }[]>(
+export async function fetchSmvApi(barangay: string, classification: string, effectiveYear: number) {
+  const { data } = await useApi().get<{
+    sub_classification: string | null
+    unit_value: string
+    revision_year: number
+  }[]>(
     `${endpoints.assessments}/smv`,
-    { params: { barangay, classification } },
+    { params: { barangay, classification, effective_year: effectiveYear } },
   )
   return data
 }

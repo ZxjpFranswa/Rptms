@@ -490,16 +490,13 @@ class AppraisalCalculationService
     /**
      * Look up standard SMV base unit value.
      */
-    public function getSmvUnitValue(string $barangay, string $classification, ?string $subClassification = null): float
-    {
-        $smv = filled($subClassification)
-            ? SmvUnitValue::query()
-                ->where('barangay', $barangay)
-                ->where('classification', $classification)
-                ->where('sub_classification', $subClassification)
-                ->orderByDesc('revision_year')
-                ->first()
-            : null;
+    public function getSmvUnitValue(
+        string $barangay,
+        string $classification,
+        ?string $subClassification = null,
+        ?int $effectiveYear = null,
+    ): float {
+        $smv = $this->findSmvRate($barangay, $classification, $subClassification, $effectiveYear ?? now()->year);
 
         if ($smv) {
             return (float) $smv->unit_value;
@@ -514,6 +511,25 @@ class AppraisalCalculationService
             'Special' => 5000.00,
             default => 2000.00,
         };
+    }
+
+    private function findSmvRate(
+        string $barangay,
+        string $classification,
+        ?string $subClassification,
+        int $effectiveYear,
+    ): ?SmvUnitValue {
+        if (! filled($barangay) || ! filled($subClassification)) {
+            return null;
+        }
+
+        return SmvUnitValue::query()
+            ->where('barangay', $barangay)
+            ->where('classification', $classification)
+            ->where('sub_classification', $subClassification)
+            ->where('revision_year', '<=', $effectiveYear)
+            ->orderByDesc('revision_year')
+            ->first();
     }
 
     /**
@@ -568,7 +584,7 @@ class AppraisalCalculationService
     /**
      * Calculate single assessment item details.
      */
-    public function calculateItem(array $itemData, string $barangay = ''): array
+    public function calculateItem(array $itemData, string $barangay = '', ?int $effectiveYear = null): array
     {
         $itemType = Arr::get($itemData, 'item_type', 'Land');
         $classification = Arr::get($itemData, 'classification', 'Residential');
@@ -609,12 +625,38 @@ class AppraisalCalculationService
             $marketValue = round($baseMarketValue * (1 + ($adjustmentPct / 100)), 2);
             $areaSqm = $quantityTrees; // Store count in area_sqm column for compatibility
         } elseif ($itemType === 'Land') {
-            if ($unitValue <= 0 && !empty($barangay)) {
-                $unitValue = $this->getSmvUnitValue(
+            $subClassification = Arr::get($details, 'sub_classification');
+            $unitValueSource = Arr::get($details, 'unit_value_source');
+            $isManualUnitValue = (bool) Arr::get($details, 'manual_unit_value', false)
+                || $unitValueSource === 'manual_override';
+
+            if ($isManualUnitValue) {
+                $details['manual_unit_value'] = true;
+                $details['unit_value_source'] = 'manual_override';
+            } elseif (
+                ! empty($barangay)
+                && ($unitValue <= 0 || in_array($unitValueSource, ['smv_schedule', 'classification_fallback'], true))
+            ) {
+                $smvRate = $this->findSmvRate(
                     $barangay,
                     $classification,
-                    Arr::get($details, 'sub_classification'),
+                    $subClassification,
+                    $effectiveYear ?? now()->year,
                 );
+                if ($smvRate) {
+                    $unitValue = (float) $smvRate->unit_value;
+                    $details['unit_value_source'] = 'smv_schedule';
+                    $details['smv_revision_year'] = (int) $smvRate->revision_year;
+                } else {
+                    $unitValue = $this->getSmvUnitValue(
+                        $barangay,
+                        $classification,
+                        $subClassification,
+                        $effectiveYear,
+                    );
+                    $details['unit_value_source'] = 'classification_fallback';
+                    unset($details['smv_revision_year']);
+                }
             }
             $baseMarketValue = round($areaSqm * $unitValue, 2);
             $marketValue = round($baseMarketValue * (1 + ($adjustmentPct / 100)), 2);
@@ -810,9 +852,10 @@ class AppraisalCalculationService
         ];
 
         $barangay = Arr::get($options, 'barangay', '');
+        $effectiveYear = (int) Arr::get($options, 'effective_year', date('Y'));
 
         foreach ($items as $item) {
-            $calc = $this->calculateItem($item, $barangay);
+            $calc = $this->calculateItem($item, $barangay, $effectiveYear);
             $calculatedItems[] = $calc;
 
             $totalBaseMarketValue += $calc['base_market_value'];
@@ -857,7 +900,7 @@ class AppraisalCalculationService
             ? round(($totalAssessedValue / $totalMarketValue) * 100, 2)
             : 0.0;
 
-        $startYear = (int) Arr::get($options, 'effective_year', date('Y'));
+        $startYear = $effectiveYear;
         $ratesByYear = [];
         for ($year = $startYear; $year < $startYear + 5; $year++) {
             $ratesByYear[$year] = $this->billingSettings->forAppraisalTaxYear($year);

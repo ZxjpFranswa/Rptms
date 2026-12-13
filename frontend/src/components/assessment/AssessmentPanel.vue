@@ -737,6 +737,29 @@
                       <option v-for="option in landSubClassifications" :key="option">{{ option }}</option>
                     </select>
                   </label>
+                  <div class="col-span-full flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <p v-if="calc[i]?.details?.unit_value_source === 'smv_schedule'" class="text-emerald-700">
+                      Admin SMV revision {{ calc[i]?.details?.smv_revision_year }} is applied for {{ form.effective_year }}.
+                    </p>
+                    <p v-else-if="calc[i]?.details?.unit_value_source === 'classification_fallback'" class="text-amber-700">
+                      No matching admin SMV revision for {{ form.effective_year }}; using the illustrative classification fallback.
+                    </p>
+                    <p v-else-if="calc[i]?.details?.unit_value_source === 'manual_override'" class="text-gray-600">
+                      Manual unit value; it will not change when the SMV schedule is revised.
+                    </p>
+                    <p v-else-if="item.unit_value > 0" class="text-gray-600">
+                      Saved unit value retained. Refresh to apply an available admin SMV revision.
+                    </p>
+                    <button
+                      v-if="canEdit && barangay && item.details?.sub_classification"
+                      type="button"
+                      :disabled="busy"
+                      class="font-semibold text-primary-700 hover:underline disabled:opacity-50"
+                      @click="refreshSmv(item)"
+                    >
+                      Refresh from SMV for {{ form.effective_year }}
+                    </button>
+                  </div>
                 </template>
 
                 <!-- Unit Value Input -->
@@ -1876,6 +1899,13 @@ const onLandClassificationChange = (item: AssessmentItemInput) => {
   if (!item.actual_use && actualUseOptions.includes(item.classification)) {
     item.actual_use = item.classification
   }
+  item.unit_value = 0
+  item.details = {
+    ...(item.details ?? {}),
+    manual_unit_value: false,
+    unit_value_source: 'classification_fallback',
+  }
+  delete item.details.smv_revision_year
   void lookupSmv(item)
 }
 
@@ -2468,7 +2498,16 @@ const onPlantUnitValueChange = (item: AssessmentItemInput) => {
 
 const setUnitValue = (item: AssessmentItemInput, value: number | null) => {
   item.unit_value = value ?? 0
-  if (item.item_type === 'Plants/Trees') onPlantUnitValueChange(item)
+  if (item.item_type === 'Plants/Trees') {
+    onPlantUnitValueChange(item)
+  } else if (item.item_type === 'Land') {
+    item.details = {
+      ...(item.details ?? {}),
+      manual_unit_value: true,
+      unit_value_source: 'manual_override',
+    }
+    delete item.details.smv_revision_year
+  }
 }
 
 const setBuildingUnitValue = (item: AssessmentItemInput, value: number | null) => {
@@ -2543,18 +2582,63 @@ const autoPricePlant = async (item: AssessmentItemInput) => {
 // Pre-fill unit value from the Schedule of Market Values when the clerk picks a class.
 const lookupSmv = async (item: AssessmentItemInput) => {
   if (!canEdit.value || !props.barangay || item.item_type !== 'Land') return
+  const subClassification = String(item.details?.sub_classification ?? '').trim()
+  if (!subClassification) return
+  const classification = item.classification
+  const effectiveYear = form.effective_year
+  const barangay = props.barangay
+
   try {
-    const rows = await fetchSmvApi(props.barangay, item.classification)
-    const subClassification = String(item.details?.sub_classification ?? '').trim()
+    const rows = await fetchSmvApi(barangay, classification, effectiveYear)
+    if (
+      item.classification !== classification ||
+      String(item.details?.sub_classification ?? '').trim() !== subClassification ||
+      form.effective_year !== effectiveYear ||
+      props.barangay !== barangay ||
+      item.details?.manual_unit_value
+    ) {
+      return
+    }
+
     const match = rows.find((rate) => rate.sub_classification === subClassification)
-    if (match) item.unit_value = Number(match.unit_value)
-  } catch {
-    /* SMV lookup is a convenience; clerk can still type a value */
+    item.details = {
+      ...(item.details ?? {}),
+      manual_unit_value: false,
+      unit_value_source: match ? 'smv_schedule' : 'classification_fallback',
+      ...(match ? { smv_revision_year: Number(match.revision_year) } : {}),
+    }
+    if (match) {
+      item.unit_value = Number(match.unit_value)
+    } else {
+      item.unit_value = 0
+      delete item.details.smv_revision_year
+    }
+  } catch (e) {
+    error.value = parseApiError(e).message
   }
 }
 
+const refreshSmv = (item: AssessmentItemInput) => {
+  if (!canEdit.value || !props.barangay || !item.details?.sub_classification) return
+  item.unit_value = 0
+  item.details = {
+    ...(item.details ?? {}),
+    manual_unit_value: false,
+    unit_value_source: 'classification_fallback',
+  }
+  delete item.details.smv_revision_year
+  void lookupSmv(item)
+}
+
 const setLandSubClassification = (item: AssessmentItemInput, value: string) => {
-  item.details = { ...(item.details ?? {}), sub_classification: value }
+  item.unit_value = 0
+  item.details = {
+    ...(item.details ?? {}),
+    sub_classification: value,
+    manual_unit_value: false,
+    unit_value_source: 'classification_fallback',
+  }
+  delete item.details.smv_revision_year
   void lookupSmv(item)
 }
 
@@ -2681,6 +2765,23 @@ const recalc = async () => {
     /* transient validation errors while typing are expected */
   }
 }
+
+watch(
+  () => form.effective_year,
+  (effectiveYear, previousYear) => {
+    if (effectiveYear === previousYear || loading.value || hydrating.value || !canEdit.value) return
+
+    for (const item of form.items) {
+      if (
+        item.item_type === 'Land' &&
+        ['smv_schedule', 'classification_fallback'].includes(String(item.details?.unit_value_source)) &&
+        item.details?.sub_classification
+      ) {
+        void lookupSmv(item)
+      }
+    }
+  },
+)
 
 watch(
   () => [form.pin, form.arp_number],
