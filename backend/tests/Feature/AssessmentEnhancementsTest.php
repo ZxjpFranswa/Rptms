@@ -7,6 +7,7 @@ use App\Enums\UserRole;
 use App\Models\Application;
 use App\Models\ApplicationPropertyDetail;
 use App\Models\Assessment;
+use App\Models\AssessmentLevelRule;
 use App\Models\BillingRateVersion;
 use App\Models\Taxpayer;
 use App\Models\User;
@@ -262,6 +263,41 @@ class AssessmentEnhancementsTest extends TestCase
             round($assessedValue * 0.025, 2),
             $response->json('annual_tax_increase.projections.1.sef_tax'),
         );
+    }
+
+    public function test_exempt_appraisal_keeps_assessed_value_but_has_no_tax_due(): void
+    {
+        AssessmentLevelRule::query()
+            ->where('item_type', 'Land')
+            ->where('actual_use', 'Residential')
+            ->delete();
+        AssessmentLevelRule::create([
+            'item_type' => 'Land',
+            'actual_use' => 'Residential',
+            'assessment_level_pct' => 20,
+        ]);
+
+        $response = $this->actingAs($this->clerk)->postJson('/api/assessments/calculate', [
+            'effective_year' => now()->year,
+            'is_taxable' => false,
+            'items' => [[
+                'item_type' => 'Land',
+                'classification' => 'Residential',
+                'actual_use' => 'Residential',
+                'area_sqm' => 100,
+                'unit_value' => 1000,
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('total_market_value', 100000)
+            ->assertJsonPath('total_assessed_value', 20000)
+            ->assertJsonPath('valuation_summary.total_assessed_value', 20000)
+            ->assertJsonPath('tax_summary.is_taxable', false)
+            ->assertJsonPath('tax_summary.total_annual_tax', 0)
+            ->assertJsonPath('annual_tax_increase.projections.0.assessed_value', 20000)
+            ->assertJsonPath('annual_tax_increase.projections.0.total_annual_tax', 0);
+
+        $this->assertSame(0.0, (float) $response->json('tax_summary.basic_tax_amount'));
+        $this->assertSame(0.0, (float) $response->json('tax_summary.sef_tax_amount'));
     }
 
     public function test_appraisal_rejects_tax_years_with_no_historical_rate_version(): void

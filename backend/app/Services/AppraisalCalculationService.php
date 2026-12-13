@@ -750,6 +750,7 @@ class AppraisalCalculationService
         int $startYear,
         int $years = 5,
         array $ratesByYear = [],
+        bool $isTaxable = true,
     ): array {
         $projections = [];
         $currMv = $baseMarketValue;
@@ -765,8 +766,9 @@ class AppraisalCalculationService
             }
 
             $rates = $ratesByYear[$year] ?? ['basicRatePct' => 1.0, 'sefRatePct' => 1.0];
-            $basicTax = round($currAv * ((float) $rates['basicRatePct'] / 100), 2);
-            $sefTax = round($currAv * ((float) $rates['sefRatePct'] / 100), 2);
+            $taxableAssessedValue = $isTaxable ? $currAv : 0.0;
+            $basicTax = round($taxableAssessedValue * ((float) $rates['basicRatePct'] / 100), 2);
+            $sefTax = round($taxableAssessedValue * ((float) $rates['sefRatePct'] / 100), 2);
             $totalTax = round($basicTax + $sefTax, 2);
             $quarterly = round($totalTax / 4, 2);
 
@@ -815,34 +817,32 @@ class AppraisalCalculationService
 
             $totalBaseMarketValue += $calc['base_market_value'];
             $totalMarketValue += $calc['market_value'];
-            if ($isTaxable) {
-                $totalAssessedValue += $calc['assessed_value'];
-            }
+            $totalAssessedValue += $calc['assessed_value'];
 
             $type = $calc['item_type'];
             if ($type === 'Land') {
                 $breakdown['land']['count']++;
                 $breakdown['land']['base_mv'] += $calc['base_market_value'];
                 $breakdown['land']['market_value'] += $calc['market_value'];
-                $breakdown['land']['assessed_value'] += $isTaxable ? $calc['assessed_value'] : 0.0;
+                $breakdown['land']['assessed_value'] += $calc['assessed_value'];
                 $breakdown['land']['area_sqm'] += $calc['area_sqm'];
             } elseif ($type === 'Building') {
                 $breakdown['building']['count']++;
                 $breakdown['building']['base_mv'] += $calc['base_market_value'];
                 $breakdown['building']['market_value'] += $calc['market_value'];
-                $breakdown['building']['assessed_value'] += $isTaxable ? $calc['assessed_value'] : 0.0;
+                $breakdown['building']['assessed_value'] += $calc['assessed_value'];
                 $breakdown['building']['area_sqm'] += $calc['area_sqm'];
             } elseif ($type === 'Plants/Trees' || $type === 'Plants & Trees') {
                 $breakdown['plants_trees']['count']++;
                 $breakdown['plants_trees']['base_mv'] += $calc['base_market_value'];
                 $breakdown['plants_trees']['market_value'] += $calc['market_value'];
-                $breakdown['plants_trees']['assessed_value'] += $isTaxable ? $calc['assessed_value'] : 0.0;
+                $breakdown['plants_trees']['assessed_value'] += $calc['assessed_value'];
                 $breakdown['plants_trees']['total_trees'] += (float) Arr::get($calc['details'], 'quantity_trees', $calc['area_sqm']);
             } else {
                 $breakdown['machinery']['count']++;
                 $breakdown['machinery']['base_mv'] += $calc['base_market_value'];
                 $breakdown['machinery']['market_value'] += $calc['market_value'];
-                $breakdown['machinery']['assessed_value'] += $isTaxable ? $calc['assessed_value'] : 0.0;
+                $breakdown['machinery']['assessed_value'] += $calc['assessed_value'];
                 $breakdown['machinery']['units'] += $calc['area_sqm'];
             }
         }
@@ -850,6 +850,7 @@ class AppraisalCalculationService
         $totalBaseMarketValue = round($totalBaseMarketValue, 2);
         $totalMarketValue = round($totalMarketValue, 2);
         $totalAssessedValue = round($totalAssessedValue, 2);
+        $taxableAssessedValue = $isTaxable ? $totalAssessedValue : 0.0;
         $totalAdjustmentsValue = round($totalMarketValue - $totalBaseMarketValue, 2);
 
         $effectiveAssessmentLevelPct = $totalMarketValue > 0
@@ -864,8 +865,8 @@ class AppraisalCalculationService
         $effectiveYearRates = $ratesByYear[$startYear];
         $basicTaxRatePct = (float) $effectiveYearRates['basicRatePct'];
         $sefRatePct = (float) $effectiveYearRates['sefRatePct'];
-        $basicTaxAmount = round($totalAssessedValue * ($basicTaxRatePct / 100), 2);
-        $sefTaxAmount = round($totalAssessedValue * ($sefRatePct / 100), 2);
+        $basicTaxAmount = round($taxableAssessedValue * ($basicTaxRatePct / 100), 2);
+        $sefTaxAmount = round($taxableAssessedValue * ($sefRatePct / 100), 2);
         $totalAnnualTax = round($basicTaxAmount + $sefTaxAmount, 2);
         $quarterlyInstallment = round($totalAnnualTax / 4, 2);
 
@@ -884,6 +885,7 @@ class AppraisalCalculationService
             $startYear,
             5,
             $ratesByYear,
+            $isTaxable,
         );
 
         return [

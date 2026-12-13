@@ -296,7 +296,13 @@ class UnifiedRegistrationAssessmentWorkflowTest extends TestCase
             ->assertJsonPath('propertyRecord.exemptionClaimStatus', ExemptionClaimStatus::VerifiedClaim->value)
             ->assertJsonPath('assessmentSummary.taxabilityStatus', 'Exempt');
 
-        $tdId = Assessment::where('application_id', $appId)->first()->taxDeclaration->id;
+        $exemptAssessment = Assessment::where('application_id', $appId)->firstOrFail();
+        $this->assertGreaterThan(0, (float) $exemptAssessment->total_assessed_value);
+        $this->assertEquals(
+            (float) $exemptAssessment->total_assessed_value,
+            (float) $exemptAssessment->taxDeclaration->total_assessed_value,
+        );
+        $tdId = $exemptAssessment->taxDeclaration->id;
         $this->assertDatabaseMissing('tax_bills', ['tax_declaration_id' => $tdId]);
         $this->assertNotEmpty($approved->json('assessmentSummary.tdNumber'));
     }

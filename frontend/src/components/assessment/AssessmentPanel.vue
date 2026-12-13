@@ -19,6 +19,11 @@
         </p>
       </div>
 
+      <div role="note" class="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950">
+        <strong>Capstone demonstration:</strong> valuation schedules, default rates, and fallback values are illustrative sample data,
+        not approved for real property assessment or collection. Actual payment deadlines are managed by Billing.
+      </div>
+
       <div
         v-if="assessment?.status === 'Returned' && assessment.remarks"
         class="p-4 bg-yellow-50 border border-yellow-200 rounded-xl text-sm text-yellow-900"
@@ -76,9 +81,9 @@
             <p class="text-[11px] opacity-75 mt-0.5">Effective Level: {{ valuationSummary?.effective_assessment_level_pct ?? 0 }}%</p>
           </div>
           <div class="rounded-xl p-4 bg-gradient-to-br from-amber-600 to-amber-800 text-white shadow-md">
-            <p class="text-xs uppercase tracking-wide opacity-80 font-medium">Annual Tax Due (2%)</p>
-            <p class="text-xl font-bold mt-1">{{ peso(taxSummary?.total_annual_tax ?? (totals.av * 0.02)) }}</p>
-            <p class="text-[11px] opacity-75 mt-0.5">Q1-Q4: {{ peso(taxSummary?.quarterly_installment ?? ((totals.av * 0.02) / 4)) }}/qtr</p>
+            <p class="text-xs uppercase tracking-wide opacity-80 font-medium">Estimated Annual Tax Due ({{ totalTaxRatePct }}%)</p>
+            <p class="text-xl font-bold mt-1">{{ peso(annualTaxDue) }}</p>
+            <p class="text-[11px] opacity-75 mt-0.5">Q1-Q4: {{ peso(quarterlyInstallment) }}/qtr</p>
           </div>
           <div class="rounded-xl p-4 bg-white border border-gray-200 shadow-sm flex flex-col justify-between gap-2">
             <div>
@@ -98,6 +103,9 @@
               placeholder="Legal basis (RA 7160 Sec. 234)"
               class="w-full px-2.5 py-1 border border-gray-300 rounded text-xs disabled:bg-gray-50"
             />
+            <p v-if="!form.is_taxable" class="text-[11px] text-gray-600">
+              Assessed value is retained for the declaration; tax due is zero while exempt.
+            </p>
             <button
               v-if="canAssessorUpdateTaxability && taxabilityDirty"
               type="button"
@@ -1000,34 +1008,34 @@
               <svg class="w-5 h-5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
-              Standard Real Property Tax Due &amp; Installments
+              Estimated Real Property Tax Due &amp; Installments
             </h4>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
               <div class="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
                 <p class="text-xs text-gray-500">
-                  Basic Tax ({{ taxSummary?.basic_tax_rate_pct ?? 1 }}%)
+                  Basic Tax ({{ basicTaxRatePct }}%)
                 </p>
-                <p class="text-base font-bold text-gray-900 mt-1">{{ peso(taxSummary?.basic_tax_amount ?? (totals.av * 0.01)) }}</p>
+                <p class="text-base font-bold text-gray-900 mt-1">{{ peso(taxSummary?.basic_tax_amount ?? (form.is_taxable ? totals.av * basicTaxRatePct / 100 : 0)) }}</p>
               </div>
               <div class="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
                 <p class="text-xs text-gray-500">
-                  Special Education Fund ({{ taxSummary?.sef_tax_rate_pct ?? 1 }}%)
+                  Special Education Fund ({{ sefTaxRatePct }}%)
                 </p>
-                <p class="text-base font-bold text-gray-900 mt-1">{{ peso(taxSummary?.sef_tax_amount ?? (totals.av * 0.01)) }}</p>
+                <p class="text-base font-bold text-gray-900 mt-1">{{ peso(taxSummary?.sef_tax_amount ?? (form.is_taxable ? totals.av * sefTaxRatePct / 100 : 0)) }}</p>
               </div>
               <div class="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200">
                 <p class="text-xs text-emerald-700 font-semibold">Total Annual Tax</p>
-                <p class="text-lg font-bold text-emerald-900 mt-1">{{ peso(taxSummary?.total_annual_tax ?? (totals.av * 0.02)) }}</p>
+                <p class="text-lg font-bold text-emerald-900 mt-1">{{ peso(annualTaxDue) }}</p>
               </div>
               <div class="p-3.5 rounded-lg bg-blue-50 border border-blue-200">
                 <p class="text-xs text-blue-700 font-semibold">
-                  Estimated Prompt-payment Discount ({{ taxSummary?.prompt_discount_pct ?? 10 }}%)
+                  Estimated Prompt-payment Discount ({{ promptDiscountPct }}%)
                 </p>
                 <p class="text-base font-bold text-blue-900 mt-1">
-                  {{ peso(taxSummary?.discounted_annual_tax ?? ((totals.av * 0.02) * 0.9)) }}
+                  {{ peso(discountedAnnualTax) }}
                 </p>
-                <p class="text-[10px] text-blue-600">Save {{ peso(taxSummary?.prompt_discount_amount ?? ((totals.av * 0.02) * 0.1)) }}</p>
+                <p class="text-[10px] text-blue-600">Save {{ peso(promptDiscountAmount) }}</p>
               </div>
             </div>
 
@@ -1036,22 +1044,25 @@
               <p class="text-xs uppercase font-bold text-gray-500 tracking-wider mb-2">Quarterly Payment Schedule (25% each)</p>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                 <div class="p-2.5 rounded border border-gray-200 bg-gray-50 text-center">
-                  <span class="text-gray-500 font-semibold">Q1 (on/before Mar 31)</span>
-                  <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(taxSummary?.quarterly_installment ?? ((totals.av * 0.02) / 4)) }}</p>
+                  <span class="text-gray-500 font-semibold">Q1</span>
+                  <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(quarterlyInstallment) }}</p>
                 </div>
                 <div class="p-2.5 rounded border border-gray-200 bg-gray-50 text-center">
-                  <span class="text-gray-500 font-semibold">Q2 (on/before Jun 30)</span>
-                  <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(taxSummary?.quarterly_installment ?? ((totals.av * 0.02) / 4)) }}</p>
+                  <span class="text-gray-500 font-semibold">Q2</span>
+                  <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(quarterlyInstallment) }}</p>
                 </div>
                 <div class="p-2.5 rounded border border-gray-200 bg-gray-50 text-center">
-                  <span class="text-gray-500 font-semibold">Q3 (on/before Sep 30)</span>
-                  <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(taxSummary?.quarterly_installment ?? ((totals.av * 0.02) / 4)) }}</p>
+                  <span class="text-gray-500 font-semibold">Q3</span>
+                  <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(quarterlyInstallment) }}</p>
                 </div>
                 <div class="p-2.5 rounded border border-gray-200 bg-gray-50 text-center">
-                  <span class="text-gray-500 font-semibold">Q4 (on/before Dec 31)</span>
-                  <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(taxSummary?.quarterly_installment ?? ((totals.av * 0.02) / 4)) }}</p>
+                  <span class="text-gray-500 font-semibold">Q4</span>
+                  <p class="text-sm font-bold text-gray-900 mt-1">{{ peso(quarterlyInstallment) }}</p>
                 </div>
               </div>
+              <p class="mt-2 text-[11px] text-gray-500">
+                Installment due dates are set by the Billing workflow and are not represented in this appraisal estimate.
+              </p>
 
               <div
                 v-if="taxSummary?.rate_version"
@@ -1709,6 +1720,23 @@ const form = reactive({
   remarks: '',
   items: [] as AssessmentItemInput[],
 })
+
+const basicTaxRatePct = computed(() => Number(taxSummary.value?.basic_tax_rate_pct ?? 1))
+const sefTaxRatePct = computed(() => Number(taxSummary.value?.sef_tax_rate_pct ?? 1))
+const totalTaxRatePct = computed(() => basicTaxRatePct.value + sefTaxRatePct.value)
+const promptDiscountPct = computed(() => Number(taxSummary.value?.prompt_discount_pct ?? 10))
+const annualTaxDue = computed(
+  () => Number(taxSummary.value?.total_annual_tax ?? (form.is_taxable ? totals.av * totalTaxRatePct.value / 100 : 0)),
+)
+const quarterlyInstallment = computed(
+  () => Number(taxSummary.value?.quarterly_installment ?? annualTaxDue.value / 4),
+)
+const promptDiscountAmount = computed(
+  () => Number(taxSummary.value?.prompt_discount_amount ?? annualTaxDue.value * promptDiscountPct.value / 100),
+)
+const discountedAnnualTax = computed(
+  () => Number(taxSummary.value?.discounted_annual_tax ?? annualTaxDue.value - promptDiscountAmount.value),
+)
 
 const canEdit = computed(
   () =>
